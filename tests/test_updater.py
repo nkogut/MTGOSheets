@@ -209,8 +209,9 @@ def test_update_missing_prices(db_conn: sqlite3.Connection, monkeypatch: pytest.
     resp_zip_2 = mock.MagicMock(content=zip_2)
     resp_zip_1_2 = mock.MagicMock(content=zip_1)
 
+    @mock.patch("mtgo_sheets.updater.update_card_definitions")
     @mock.patch("mtgo_sheets.updater.get_db_connection")
-    def _run(mock_get_conn: mock.MagicMock) -> None:
+    def _run(mock_get_conn: mock.MagicMock, _mock_update_defs: mock.MagicMock) -> None:
         mock_get_conn.return_value.__enter__.return_value = db_conn
         with mock.patch("mtgo_sheets.updater.requests.get", side_effect=[resp_zip_1_1, resp_zip_2, resp_zip_1_2]):
             update_prices()

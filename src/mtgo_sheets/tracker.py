@@ -330,24 +330,30 @@ class WatchlistEntry:
             # Only consider vendors that have stock
             active_vendors = [v for v, p in ext_prices.items() if id_str in p]
 
-            # sell_price is what the vendor sells the card for. This is the vendor you should buy_from
+            # buy price = what the vendor will pay for this card - we sell_to that vendor
+            # Historical DB prices are NEVER considered here since they are sell prices
             sell_to = max(
                 active_vendors,
                 key=lambda vendor: ext_prices[vendor][id_str].get("buy", INVALID_EXT_BUY_PRICE),
             )
 
+            buy_price = ext_prices[sell_to][id_str].get("buy", INVALID_EXT_BUY_PRICE)
+
+            if buy_price <= INVALID_EXT_BUY_PRICE:
+                sell_to = "None"
+                buy_price = INVALID_EXT_BUY_PRICE
+
+            # sell price = what we pay to buy from the vendor - we buy_from that vendor
             buy_from = min(
                 active_vendors,
                 key=lambda vendor: ext_prices[vendor][id_str].get("sell", INVALID_EXT_SELL_PRICE),
             )
 
-            buy_price = ext_prices[sell_to][id_str].get("buy", INVALID_EXT_BUY_PRICE)
-            if buy_price <= INVALID_EXT_BUY_PRICE:
-                sell_to = DEFAULT_VENDOR
-                buy_price = 0
-
+            # Use the historical DB sell price if it beats the best external price
             sell_price = ext_prices[buy_from][id_str].get("sell", INVALID_EXT_SELL_PRICE)
-            if sell_price >= INVALID_EXT_SELL_PRICE or self.price_hist[-1] < sell_price:
+            if sell_price >= INVALID_EXT_SELL_PRICE or (
+                DEFAULT_VENDOR not in active_vendors and self.price_hist[-1] < sell_price
+            ):
                 sell_price = self.price_hist[-1]
                 buy_from = DEFAULT_VENDOR
 

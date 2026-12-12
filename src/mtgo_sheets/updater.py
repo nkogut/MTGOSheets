@@ -273,21 +273,20 @@ def update_db_with_prices(conn: sqlite3.Connection, new_prices: dict[int, list[f
             [(id_, json.dumps(prices)) for id_, prices in all_prices.items()],
         )
 
+def update_card_definitions() -> None:
+    """Update definitions for all new cards."""
+    with get_db_connection() as conn:
+        if (defs_to_insert:= fetch_defs_data(conn)):
+            update_defs_from_zip(conn, defs_to_insert)
+
 def update_prices(year: int | None = None) -> None:
     """Get all price updates since the last update and append them to each id's price history."""
     # Get the number of dates already in the database by selecting an arbitrary price list
     with get_db_connection() as conn:
         price_list = conn.execute("SELECT price_list FROM prices LIMIT 1").fetchone()
 
-    if price_list is not None:
-        days_recorded = len(json.loads(price_list[0]))
-    else:
-        with get_db_connection() as conn:
-            defs_to_insert = fetch_defs_data(conn)
-            if defs_to_insert:
-                update_defs_from_zip(conn, defs_to_insert)
-
-        days_recorded = 0
+    days_recorded = len(json.loads(price_list[0])) if price_list is not None else 0
+    update_card_definitions()
 
     next_date = CONFIG.start_date + timedelta(days=days_recorded + 1)
 

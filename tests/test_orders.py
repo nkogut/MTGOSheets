@@ -61,7 +61,7 @@ def test_vendor_price_and_stats_selection(
 
 
 def test_fallback_to_non_external_vendors(sample_card_def: CardDef) -> None:
-    """Test fallback to DEFAULT_VENDOR when external prices are enabled but not available."""
+    """Test fallback to buying from DEFAULT_VENDOR when external prices are enabled but not available."""
     prices = [0.005]
     ext_prices = {"ext_vendor_1": {"123": {"buy": -1.0, "sell": 999.0}}}
 
@@ -72,14 +72,15 @@ def test_fallback_to_non_external_vendors(sample_card_def: CardDef) -> None:
         ext_prices=ext_prices,
     )
 
-    assert entry.sell_to == DEFAULT_VENDOR
+    assert entry.sell_to == "None"
     assert entry.buy_price == 0.0
+
     assert entry.buy_from == DEFAULT_VENDOR
     assert entry.sell_price == 0.005
 
 
 def test_skip_first_n_days(sample_card_def: CardDef, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify that skip_first_n_days is applied to all stats"""
+    """Verify that skip_first_n_days is applied to all stats."""
     monkeypatch.setattr(CONFIG, "skip_first_n_days", 3)
 
     prices = [0.10, 0.09, 0.08, 0.003, 0.004, 0.005, 0.006, 0.007]
