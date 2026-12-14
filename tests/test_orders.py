@@ -137,38 +137,38 @@ def test_short_history_card_handling(sample_card_def: CardDef) -> None:
 
 
 def test_alert_triggers(sample_card_def: CardDef) -> None:
-    """Verify that arb, dropped, and rose alerts trigger with correct priority."""
+    """Verify that buy, sell, and arbitrage alerts trigger with correct priority."""
     prices = [0.25]
 
     # Arbitrage alert should have priority over buy/sell
     arb_prices = {"goat": {"123": {"buy": 0.08, "sell": 0.04}}}
     arb_entry = WatchlistEntry(
-        vals={"id": 123, "qty": 0, "drop": 0.10, "rise": 0.02},
+        vals={"id": 123, "qty": 0, "buy_target_rule": 0.10, "sell_target_rule": 0.02},
         card_def=sample_card_def,
         price_hist=prices,
         ext_prices=arb_prices,
     )
-    assert arb_entry.hit == "arb"
+    assert arb_entry.hit == "Arb"
 
     norm_prices = {"goat": {"123": {"buy": 0.20, "sell": 0.20}}}
-    drop_entry = WatchlistEntry(
-        vals={"id": 123, "qty": 0, "drop": 0.201},
+    buy_entry = WatchlistEntry(
+        vals={"id": 123, "qty": 0, "buy_target_rule": 0.201},
         card_def=sample_card_def,
         price_hist=prices,
         ext_prices=norm_prices,
     )
-    assert drop_entry.hit == "dropped"
+    assert buy_entry.hit == "Buy"
 
-    rise_entry = WatchlistEntry(
-        vals={"id": 123, "qty": 1, "rise": 0.199},
+    sell_entry = WatchlistEntry(
+        vals={"id": 123, "qty": 1, "sell_target_rule": 0.199},
         card_def=sample_card_def,
         price_hist=prices,
         ext_prices=norm_prices,
     )
-    assert rise_entry.hit == "rose"
+    assert sell_entry.hit == "Sell"
 
     no_alert_entry = WatchlistEntry(
-        vals={"id": 123, "qty": 1, "drop": 0.15, "rise": 0.40},
+        vals={"id": 123, "qty": 1, "buy_target_rule": 0.15, "sell_target_rule": 0.40},
         card_def=sample_card_def,
         price_hist=prices,
         ext_prices=norm_prices,
@@ -181,37 +181,37 @@ def test_alert_triggers(sample_card_def: CardDef) -> None:
 def test_buy_order(sample_card_def: CardDef) -> None:
     """Test the generated tx and all side effects of a buy order (cost basis and threshold updated if appropriate)."""
     entry = WatchlistEntry(
-        vals={"id": 123, "qty": -1, "purchase_price": 0.002, "drop": 0.004},
+        vals={"id": 123, "qty": -1, "purchase_price": 0.002, "buy_target_rule": 0.004},
         card_def=sample_card_def,
         price_hist=[0.006],
     )
     assert entry.active is True
 
-    # Buying above drop_thresh (0.006 > 0.004) does not disable the alert
+    # Buying above buy_target (0.006 > 0.004) does not disable the alert
     cmd1 = "b2" # @ $0.006
     _, qty, prices = parse_order(cmd1)
     price = prices[0] if prices else None
     tx_above = entry.buy(buy_qty=qty, price=price)
     assert entry.qty == 2
     assert entry.purchase_price == 0.006
-    assert entry.drop_thresh == 0.004
+    assert entry.buy_target == 0.004
     assert tx_above.price_each == 0.006
     assert tx_above.holdings == 2
 
-    # Buying at or below drop_thresh (0.002 <= 0.004) satisfies the target and the alert threshold should be removed
+    # Buying at or below buy_target (0.002 <= 0.004) satisfies the target and the alert threshold should be removed
     cmd2 = "b2;0.002"
     _, qty, prices = parse_order(cmd2)
     tx_below = entry.buy(buy_qty=qty, price=prices[0])
     assert entry.qty == 4
     assert entry.purchase_price == 0.004
-    assert entry.drop_thresh is None
+    assert entry.buy_target is None
     assert tx_below.holdings == 4
 
 
 def test_sell_order(sample_card_def: CardDef) -> None:
     """Test the generated tx and all side effects of a sell order (cost basis and threshold updated if appropriate)."""
     entry = WatchlistEntry(
-        vals={"id": 123, "qty": 4, "purchase_price": 0.003, "rise": 0.008},
+        vals={"id": 123, "qty": 4, "purchase_price": 0.003, "sell_target_rule": 0.008},
         card_def=sample_card_def,
         price_hist=[0.005],
         ext_prices={"goat": {"123": {"buy": 0.007, "sell": 0.009}}},
@@ -223,7 +223,7 @@ def test_sell_order(sample_card_def: CardDef) -> None:
     price = prices[0] if prices else None
     partial_tx = entry.sell(sell_qty=qty, price=price)
     assert entry.qty == 2
-    assert entry.rise_thresh == 0.008
+    assert entry.sell_target == 0.008
     assert partial_tx.price_each == 0.007
     assert partial_tx.net_each == pytest.approx(0.004)
 
@@ -232,7 +232,7 @@ def test_sell_order(sample_card_def: CardDef) -> None:
     _, qty, prices = parse_order(cmd2)
     full_tx = entry.sell(sell_qty=qty, price=prices[0])
     assert entry.qty == 0
-    assert entry.rise_thresh is None
+    assert entry.sell_target is None
     assert full_tx.holdings == 0
 
     # Selling more copies than are known to be held should clear the alert
@@ -240,7 +240,7 @@ def test_sell_order(sample_card_def: CardDef) -> None:
     _, qty, prices = parse_order(cmd3)
     oversell_tx = entry.sell(sell_qty=qty, price=prices[0])
     assert entry.qty == -1
-    assert entry.rise_thresh is None
+    assert entry.sell_target is None
     assert oversell_tx.holdings == -1
 
 
@@ -288,7 +288,7 @@ def test_revise_buy_order(sample_card_def: CardDef) -> None:
     assert entry.qty == 4
     assert entry.purchase_price == 0.005
 
-    # Reduced qty, same price: holdings and cost basis update, drop_thresh stays None
+    # Reduced qty, same price: holdings and cost basis update, buy_target stays None
     cmd1 = "r1;0.006"
     _, qty, prices = parse_order(cmd1)
     rev_partial = process_revise_order(entry, qty=qty, prices=prices, old=old_buy)
@@ -296,7 +296,7 @@ def test_revise_buy_order(sample_card_def: CardDef) -> None:
     assert rev_partial.old_action == "buy"
     assert entry.qty == 3
     assert entry.purchase_price == pytest.approx(0.004)
-    assert entry.drop_thresh is None
+    assert entry.buy_target is None
 
 
     entry_full = WatchlistEntry(
@@ -306,34 +306,34 @@ def test_revise_buy_order(sample_card_def: CardDef) -> None:
     )
     old_buy_full = entry_full.buy(buy_qty=2, price=0.007)
 
-    # Same qty, new price: update cost basis, restore drop_thresh to the previous price paid
+    # Same qty, new price: update cost basis, restore buy_target to the previous price paid
     cmd2 = "r2;0.005"
     _, qty, prices = parse_order(cmd2)
     process_revise_order(entry_full, qty=qty, prices=prices, old=old_buy_full)
     assert entry_full.qty == 4
     assert entry_full.purchase_price == pytest.approx(0.004)
-    assert entry_full.drop_thresh == 0.007
+    assert entry_full.buy_target == 0.007
 
 
 def test_revise_sell_order(sample_card_def: CardDef) -> None:
     """Test the generated tx and all side effects of revising a sell order (cost basis and threshold updated if appropriate)."""
     entry = WatchlistEntry(
-        vals={"id": 123, "qty": 4, "purchase_price": 0.003, "rise": 0.008},
+        vals={"id": 123, "qty": 4, "purchase_price": 0.003, "sell_target_rule": 0.008},
         card_def=sample_card_def,
         price_hist=[0.004],
     )
     old_sell = entry.sell(sell_qty=4, price=0.009)
     assert entry.qty == 0
-    assert entry.rise_thresh is None
+    assert entry.sell_target is None
 
-    # Changed qty, changed price: restore rise_thresh to the previous sell price and update cost basis
+    # Changed qty, changed price: restore sell_target to the previous sell price and update cost basis
     cmd1 = "r1;0.007"
     _, qty, prices = parse_order(cmd1)
     rev_sell = process_revise_order(entry, qty=qty, prices=prices, old=old_sell)
     assert rev_sell.action == "revise"
     assert rev_sell.old_action == "sell"
     assert entry.qty == 3
-    assert entry.rise_thresh == 0.009
+    assert entry.sell_target == 0.009
     assert rev_sell.net_each == pytest.approx(0.004)
     assert rev_sell.holdings == 3
 

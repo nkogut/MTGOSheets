@@ -1,6 +1,7 @@
 # type: ignore[arg-type]
 
 import sqlite3
+from datetime import timedelta
 from typing import Any
 from unittest import mock
 
@@ -96,16 +97,16 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
     sell_wishlist_path = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_sell_goat.dek"
 
     rows = [
-        # Buy order - triggers drop - clears drop thresh (bought at/below the drop threshold)
-        {"id": 101, "name": "Opt", "qty": 2, "purchase_price": 0.04, "drop": 0.10, "order": "b2;0.05"},
+        # Buy order - triggers buy alert - clears buy alert target (bought at/below the buy threshold)
+        {"id": 101, "name": "Opt", "qty": 2, "purchase_price": 0.04, "buy_target_rule": 0.10, "order": "b2;0.05"},
 
-        # Sell order - triggers rise - doesn't clear rise thresh (3 copies still held)
-        {"id": 102, "name": "Lightning Bolt", "qty": 4, "purchase_price": 0.05, "rise": 0.08, "order": "s1;0.09"},
+        # Sell order - triggers sell alert - doesn't clear sell alert target (3 copies still held)
+        {"id": 102, "name": "Lightning Bolt", "qty": 4, "purchase_price": 0.05, "sell_target_rule": 0.08, "order": "s1;0.09"},
 
         # Suggestion - ignored (no thresholds) - will be considered "suggested last time"
         {"id": 103, "name": "Reanimate", "qty": -1},
 
-        {"id": 104, "name": "Regrowth", "qty": 1, "purchase_price": 0.25, "drop": 0.20},
+        {"id": 104, "name": "Regrowth", "qty": 1, "purchase_price": 0.25, "buy_target_rule": 0.20},
 
     ]
     entries, _ = create_entries_from_rows(db_conn, rows)
@@ -116,12 +117,12 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
 
     # Opt buy row
     assert output_rows[0]["qty"] == 4
-    assert output_rows[0]["drop"] == ""
+    assert output_rows[0]["buy_target_rule"] == ""
     assert output_rows[0]["hit"] == ""
 
     # Bolt sell row
     assert output_rows[1]["qty"] == 3
-    assert output_rows[1]["rise"] == 0.08
+    assert output_rows[1]["sell_target_rule"] == 0.08
     assert output_rows[1]["hit"] == ""
 
     # Reanimate suggestion row
@@ -129,12 +130,12 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
 
     # Regrowth row
     assert output_rows[2]["qty"] == 1
-    assert output_rows[2]["hit"] == "dropped"
+    assert output_rows[2]["hit"] == "Buy"
 
     # Alerts
-    assert list(alerts.keys()) == ["dropped"]
-    assert len(alerts["dropped"]) == 1
-    assert "Regrowth" in alerts["dropped"][0]
+    assert list(alerts.keys()) == ["Buy"]
+    assert len(alerts["Buy"]) == 1
+    assert "Regrowth" in alerts["Buy"][0]
 
     # Logger
     assert len(logger.transactions) == 2
@@ -198,20 +199,20 @@ def test_write_back_card_rows(xlsx_cfg: XlsxFile) -> None:
 
 
 def test_display_alerts(capsys: pytest.CaptureFixture[str]) -> None:
-    """Verify display_alerts prints all alerts in the expected order (arb, rise, drop)."""
+    """Verify display_alerts prints all alerts in the expected order (arb, sell, buy)."""
     alerts = {
-        "drop": ["Drop alert 1"],
-        "arb": ["Arb alert 1"],
-        "rise": ["Rise alert 1", "Rise alert 2"],
+        "Buy": ["Buy alert 1"],
+        "Arb": ["Arb alert 1"],
+        "Sell": ["Sell alert 1", "Sell alert 2"],
     }
     expected_display_order = [
         "Arb",
         "Arb alert 1",
-        "Rise",
-        "Rise alert 1",
-        "Rise alert 2",
-        "Drop",
-        "Drop alert 1"
+        "Sell",
+        "Sell alert 1",
+        "Sell alert 2",
+        "Buy",
+        "Buy alert 1"
     ]
 
     display_alerts(alerts)
@@ -259,3 +260,32 @@ def test_update_xlsx(
     assert buy_wishlist.exists()
 
     assert fake_app.quitted is True # Verify a graceful exit to prevent locking up any sheets
+
+def test_alert_rule_persists_after_refresh(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile, fake_app: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify alert rules with multiple date windows are saved and reloaded without corruption."""
+    _seed_tracker_db(db_conn)
+    ws = fake_app.books.open(xlsx_cfg.path).sheets[0]
+    row = xlsx_cfg.first_data_row
+    rule = "price=0.08 | day=3;price=0.06"
+    ws.range((row, 1)).value = [_dict_to_row(xlsx_cfg.cols, {"id": 101, "name": "Opt", "qty": 1,
+        "sell_target_rule": rule, "last_purchase_date": CONFIG.today - timedelta(days=2)
+    })]
+    rule_col = xlsx_cfg.cols.index("sell_target_rule") + 1
+    hit_col = xlsx_cfg.cols.index("hit") + 1
+    prices = xlsx_cfg.path.with_name("external_prices.json") # needed for sell alerts only
+    monkeypatch.setattr(CONFIG.paths, "external_prices", prices)
+
+    with mock.patch("mtgo_sheets.tracker.get_db_connection") as get_conn:
+        get_conn.return_value.__enter__.return_value = db_conn
+        prices.write_text('{"vendor1":{"101":{"buy":0.05,"sell":0.20}}}', encoding="utf-8")
+        update_xlsx(xlsx_cfg)
+        assert ws.cells(row, rule_col).value == rule
+        assert ws.cells(row, hit_col).value == ""
+
+        monkeypatch.setattr(CONFIG, "today", CONFIG.today + timedelta(days=1))
+        prices.write_text('{"vendor1":{"101":{"buy":0.07,"sell":0.20}}}', encoding="utf-8")
+        update_xlsx(xlsx_cfg)
+        assert ws.cells(row, rule_col).value == rule
+        assert ws.cells(row, hit_col).value == "Sell"

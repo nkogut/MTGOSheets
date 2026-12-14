@@ -98,13 +98,13 @@ def test_compile_sort_fn_all_types_and_directions() -> None:
         SortClause.model_validate(["foil", True]),
         SortClause.model_validate(["price", True]),
         SortClause.model_validate(["name", True]),
-        SortClause.model_validate("date_created"),
+        SortClause.model_validate("last_purchase_date"),
     ]
-    valid_cols = ["qty", "foil", "price", "name", "date_created"]
+    valid_cols = ["qty", "foil", "price", "name", "last_purchase_date"]
     sort_fn = compile_sort_fn(clauses, valid_cols)
 
-    row_a = {"qty": 2, "foil": True, "price": Decimal("1.50"), "name": "Abc", "date_created": datetime.date(2026, 1, 2)}
-    row_b = {"qty": 2, "foil": False, "price": Decimal("2.00"), "name": "Zyx", "date_created": datetime.date(2026, 1, 1)}
+    row_a = {"qty": 2, "foil": True, "price": Decimal("1.50"), "name": "Abc", "last_purchase_date": datetime.date(2026, 1, 2)}
+    row_b = {"qty": 2, "foil": False, "price": Decimal("2.00"), "name": "Zyx", "last_purchase_date": datetime.date(2026, 1, 1)}
 
     sorted_rows = sorted([row_b, row_a], key=sort_fn)
     assert sorted_rows[0] == row_a
