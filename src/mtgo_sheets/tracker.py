@@ -3,6 +3,7 @@ import sqlite3
 from bisect import bisect_right
 from collections import defaultdict
 from contextvars import ContextVar
+from datetime import date, datetime
 from pathlib import Path
 from statistics import stdev
 from string import capwords
@@ -221,7 +222,10 @@ class WatchlistEntry:
         if self.tag == "auto":
             self.tag = ""
 
-        self.date_created = vals.get("date_created") or CONFIG.today
+        purchase_date = vals.get("last_purchase_date")
+        if isinstance(purchase_date, datetime):
+            purchase_date = purchase_date.date()
+        self.last_purchase_date = purchase_date or CONFIG.today
 
         # Prices
         self.pending_order = vals.get("order")
@@ -244,10 +248,11 @@ class WatchlistEntry:
         self.purchase_price = round(avg_purchase_price, 3)
         self.qty = total_qty
 
-        self.date_created = CONFIG.today
-        if self.drop_thresh is not None and price <= self.drop_thresh:
+        self.last_purchase_date = CONFIG.today
+        if self.buy_target is not None and price <= self.buy_target:
             # clear unless it has been adjusted up
-            self.drop_thresh = None
+            self.buy_target = None
+            self.buy_target_rule = ""
         self.hit = ""
         self.alert_msg = ""
 
@@ -270,7 +275,8 @@ class WatchlistEntry:
         self.qty = remaining_qty
 
         if remaining_qty <= 0:
-            self.rise_thresh = None
+            self.sell_target = None
+            self.sell_target_rule = ""
         self.hit = ""
         self.alert_msg = ""
 
@@ -297,7 +303,7 @@ class WatchlistEntry:
         data["notes"]           = self.notes
         data["tag"]             = self.tag
         data["foil"]            = self.foil
-        data["date_created"]    = self.date_created
+        data["last_purchase_date"]    = self.last_purchase_date
         data["qty"]             = self.qty
 
         # Prices
@@ -309,8 +315,8 @@ class WatchlistEntry:
 
         # Alerts
         data["hit"]             = self.hit
-        data["drop"]            = self.drop_thresh
-        data["rise"]            = self.rise_thresh
+        data["buy_target_rule"]            = self.buy_target_rule
+        data["sell_target_rule"]            = self.sell_target_rule
 
         # Add price trends: min, variance, etc.
         data.update(self.price_data)
@@ -371,29 +377,37 @@ class WatchlistEntry:
     def _set_alerts(self, vals: CardRow) -> None:
         """Evaluate if any alerts are triggered.
 
-        Initialize state for: self.drop_thresh, self.rise_thresh, self.hit, self.alert_msg.
+        Initialize state for: self.buy_target, self.sell_target, self.hit, self.alert_msg.
         """
-        # Alerts
-        self.drop_thresh = vals.get("drop")
-        self.rise_thresh = vals.get("rise")
-        self.drop_thresh = round(float(self.drop_thresh), 3) if self.drop_thresh is not None else None
-        self.rise_thresh = round(float(self.rise_thresh), 3) if self.rise_thresh is not None else None
+        self.buy_target_rule = vals.get("buy_target_rule")
+        self.sell_target_rule = vals.get("sell_target_rule")
+
+        if self.buy_target_rule is not None and not isinstance(self.buy_target_rule, str):
+            self.buy_target_rule = float(self.buy_target_rule)
+        if self.sell_target_rule is not None and not isinstance(self.sell_target_rule, str):
+            self.sell_target_rule = float(self.sell_target_rule)
+
+        buy_rule = "" if self.buy_target_rule is None else str(self.buy_target_rule)
+        sell_rule = "" if self.sell_target_rule is None else str(self.sell_target_rule)
+
+        self.buy_target = calculate_alert_target(buy_rule, self.purchase_price, self.last_purchase_date)
+        self.sell_target = calculate_alert_target(sell_rule, self.purchase_price, self.last_purchase_date)
 
         # Activate a suggestion if triggers are provided for it
-        if self.drop_thresh or self.rise_thresh:
+        if self.buy_target or self.sell_target:
             self.active = True
             self.qty = max(0, self.qty)
 
-        if (self.drop_thresh or self.rise_thresh) and ((self.buy_price - self.sell_price) >= CONFIG.min_arb_thresh):
-            self.hit = "arb"
+        if (self.buy_target or self.sell_target) and ((self.buy_price - self.sell_price) >= CONFIG.min_arb_thresh):
+            self.hit = "Arb"
             net = self.buy_price - self.sell_price
             self.alert_msg = f"{self.name:<26} | Sell: {self.sell_price} - Buy: {self.buy_price} - Net: {net:.3f}"
-        elif self.drop_thresh and self.sell_price <= self.drop_thresh:
-            self.hit = "dropped"
-            self.alert_msg = f"{self.name:<26} | Target: {self.drop_thresh} - Actual: {self.sell_price}"
-        elif self.rise_thresh and self.buy_price >= self.rise_thresh:
-            self.hit = "rose"
-            self.alert_msg = f"{self.name:<26} | Target: {self.rise_thresh} - Actual: {self.buy_price}"
+        elif self.buy_target and self.sell_price <= self.buy_target:
+            self.hit = "Buy"
+            self.alert_msg = f"{self.name:<26} | Target: {self.buy_target} - Actual: {self.sell_price}"
+        elif self.sell_target is not None and self.buy_price >= self.sell_target:
+            self.hit = "Sell"
+            self.alert_msg = f"{self.name:<26} | Target: {self.sell_target} - Actual: {self.buy_price}"
         else:
             self.hit = ""
             self.alert_msg = ""
@@ -719,8 +733,8 @@ def parse_cards_from_sheet(conn: sqlite3.Connection, ws: xw.Sheet) -> list[CardR
                 vals.get("set", ""),
                 vals.get("foil") or False,
             )
-
         parsed_vals.append(vals)
+
     return parsed_vals
 
 def create_entries_from_rows(
@@ -851,6 +865,44 @@ def parse_blacklist_from_sheet(ws: xw.Sheet) -> list[str]:
 
     return [card.strip() for card in blacklist.split(";")]
 
+def calculate_alert_target(alert_rule: str, purchase_price: float, card_date: date) -> float | None:
+    """Calculate the target price for an alert based on date and card price.
+
+    Parses alerts with multiple date windows and prices defined by addition/multiplication operations.
+    Example: 1.50 | day=14;mult=1.20;add=0.20 | day=28;price=0
+    """
+    alert_rule = alert_rule.replace(" ", "")
+    if not alert_rule:
+        return None
+
+    # Return the rule directly if it is a simple price
+    try:
+        return round(float(alert_rule), 3)
+    except ValueError:
+        pass
+
+    # Calculate the price for the rightmost day such that the current day is on or after its threshold
+    date_offset = (CONFIG.today - card_date).days
+    active_fields = {}
+
+    for window in alert_rule.split("|"):
+        try:
+            fields = {"price": float(window)}
+        except ValueError:
+            fields_strs = [field.split("=") for field in window.strip().split(";")]
+            fields = {field[0]: float(field[1]) for field in fields_strs}
+
+        if fields.get("day", 0) > date_offset:
+            break
+
+        active_fields = fields
+
+    price = float(active_fields.get("price", purchase_price))
+    mult = float(active_fields.get("mult", "1"))
+    add = float(active_fields.get("add", "0"))
+
+    return round(price * mult + add, 3)
+
 def update_blacklist(ws: xw.Sheet, card_rows: list[CardRow]) -> tuple[list[str], list[CardRow]]:
     """Update the saved blacklist with any new cards from the sheet.
 
@@ -919,11 +971,11 @@ def dump_ids(files: list[XlsxFile]) -> Path:
             for row in rows:
                 id_ = row[file.cols.index("id")]
                 qty = row[file.cols.index("qty")]
-                rise = row[file.cols.index("rise")]
-                drop = row[file.cols.index("drop")]
+                sell_target_rule = row[file.cols.index("sell_target_rule")]
+                buy_target_rule = row[file.cols.index("buy_target_rule")]
 
                 # Skip cards that are only suggestions
-                if id_ is None or (qty <= 0 and not (rise or drop)):
+                if id_ is None or (qty <= 0 and not (sell_target_rule or buy_target_rule)):
                     continue
 
                 wishlist_handler.add_to_wishlist(file.wishlist_dir, int(id_), "dump")
@@ -1101,7 +1153,8 @@ def process_revise_order(entry: WatchlistEntry, qty: int, prices: list[float], o
 
         if qty_diff > 0:
             # Didn't fulfill the entire order - Restore preference to buy more at the previously paid price
-            entry.rise_thresh = old.price_each
+            entry.sell_target = old.price_each
+            entry.sell_target_rule = str(old.price_each)
 
     elif old.action == "buy":
         if qty_diff != entry.qty:
@@ -1117,7 +1170,8 @@ def process_revise_order(entry: WatchlistEntry, qty: int, prices: list[float], o
 
         if qty_diff <= 0:
             # Successfully fulfilled the entire order - Don't need to buy any more
-            entry.drop_thresh = old.price_each
+            entry.buy_target = old.price_each
+            entry.buy_target_rule = str(old.price_each)
 
     elif old.action == "arb":
         holdings = entry.qty
@@ -1148,7 +1202,7 @@ def display_alerts(alerts: dict[str, list[str]]) -> None:
     """Print a summary of all alerts triggered while processing the spreadsheet."""
     if alerts:
         print("======== Alerts ========")
-        alert_order = {"arb": 0, "rise": 1, "drop": 2}
+        alert_order = {"Arb": 0, "Sell": 1, "Buy": 2}
 
         for type_, msgs in sorted(alerts.items(), key=lambda kv: alert_order.get(kv[0], float("inf"))):
             print("-" * 10)

@@ -63,16 +63,17 @@ def test_dump_ids(xlsx_cfg: XlsxFile, fake_app: Any) -> None:
     with pytest.raises(RuntimeError, match="Failed to dump ids"):
         dump_ids([xlsx_cfg])
 
-    def _make_row(id_: int | None, qty: int, drop: float | None = None, rise: float | None = None) -> list[Any]:
-        row_map = {"id": id_, "qty": qty, "drop": drop, "rise": rise}
+    def _make_row(id_: int | None, qty: int, buy_target: float | None = None,
+        sell_target: float | None = None) -> list[Any]:
+        row_map = {"id": id_, "qty": qty, "buy_target_rule": buy_target, "sell_target_rule": sell_target}
         return [row_map.get(col) for col in xlsx_cfg.cols]
 
     # Verify that the correct ids from the file are included in the dump
     ws.range((xlsx_cfg.first_data_row, 1)).value = [
         # Included in dump
         _make_row(id_=101, qty=2),              # qty > 0
-        _make_row(id_=102, qty=0, drop=10.0),   # qty == 0 but has an alert configured
-        _make_row(id_=103, qty=-1, rise=10.0),  # suggestion, but has an alert configured
+        _make_row(id_=102, qty=0, buy_target=10.0),   # qty == 0 but has an alert configured
+        _make_row(id_=103, qty=-1, sell_target=10.0),  # suggestion, but has an alert configured
 
         # Not included in dump
         _make_row(id_=104, qty=-1),             # suggestion with no alert configured

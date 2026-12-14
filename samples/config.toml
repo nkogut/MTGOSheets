@@ -43,11 +43,11 @@ suggestions_left_col = 28
 # This does not need to match the spreadsheet header
 cols = [
     "add_to_blacklist", "name", "set", "notes", "tag", "foil", "id",
-    "date_created", "qty", "purchase_price", "_spacer_1", "sell_price",
+    "last_purchase_date", "qty", "purchase_price", "_spacer_1", "sell_price",
     "delta", "delta_pct", "min", "max", "min_6_mo", "max_6_mo", "7d_delta", "30d_delta", "_spacer_2",
-    "hit", "_spacer_3", "drop", "rise", "_spacer_4", "order",
+    "hit", "_spacer_3", "buy_target_rule", "sell_target_rule", "_spacer_4", "order",
 ]
-# Additional columns to consider if you have connected an external data source: 
+# Additional columns to consider if you have connected an external data source:
 # "buy_from", "sell_to", "buy_price"
 
 # Card sort order
