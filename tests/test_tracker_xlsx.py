@@ -92,7 +92,7 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
     Entry attributes and alerts are updated. Trigger alerts are captured."""
     _seed_tracker_db(db_conn)
     logger = TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, fake_app)
-    wishlist_handler = WishlistHandler()
+    wishlist_handler = WishlistHandler(base_dir=xlsx_cfg.wishlist_dir)
     buy_wishlist_path = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_buy_goat.dek"
     sell_wishlist_path = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_sell_goat.dek"
 

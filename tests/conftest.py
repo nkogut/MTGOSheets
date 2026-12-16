@@ -23,6 +23,7 @@ def fake_app(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     # Route calls like xw.App(visible=False) to this fake app
     monkeypatch.setattr("mtgo_sheets.tracker.xw.App", lambda *args, **kwargs: app)
+    monkeypatch.setattr("mtgo_sheets.wishlist.xw.App", lambda *args, **kwargs: app)
 
     # Make xw.Book() calls use this app instead of launching a new excel insteance
     monkeypatch.setattr("mtgo_sheets.tracker.xw.Book", FakeBook)

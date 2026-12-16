@@ -16,6 +16,7 @@ from mtgo_sheets import util
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.db import get_db_connection
 from mtgo_sheets.models import CardDef, CardRow, ExtPriceMap, Transaction
+from mtgo_sheets.wishlist import WishlistHandler
 
 INVALID_EXT_BUY_PRICE = 0
 INVALID_EXT_SELL_PRICE = 999
@@ -138,60 +139,6 @@ class TransactionLogger:
             revision.notes = ""
         revision.notes += f" - Revised {CONFIG.today} - original cmd: {revision.old_cmd}"
         self.revisions.append((idx, revision))
-
-
-class WishlistHandler:
-    """Track wishlist additions throughout card entry processing.
-
-    Save all updates to the correct wishlist files for each XlsxFile preference, vendor, and action when done.
-    """
-
-    def __init__(self) -> None:
-        self.wishlists: dict[Path, list[tuple[int, int]]] = defaultdict(list)
-
-    def add_to_wishlist_path(self, id_: int, qty: int, path: Path | str) -> None:
-        """Store data for one wishlist line along with the path it will be written to on flush."""
-        self.wishlists[Path(path)].append((id_, qty))
-
-    def add_to_wishlist(self, base_dir: Path, id_: int, action: str, vendor: str | None = None, qty: int = 1) -> None:
-        """Determine a wishlist path based on the wishlist directory, action, and vendor.
-
-        Queue the entry for writing when the wishlist is flushed.
-        """
-        if vendor is not None:
-            path = base_dir / f"wishlist_{CONFIG.today}_{action}_{vendor}.dek"
-        else:
-            path = base_dir / f"wishlist_{CONFIG.today}_{action}.dek"
-
-        self.add_to_wishlist_path(id_, qty, path)
-
-    def flush(self) -> list[Path]:
-        """Flush all wishlists to disk. Return all wishlists that were created/modified this way."""
-        modified_files = []
-        for path, entries in self.wishlists.items():
-            if not path.exists():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                contents = (
-                    '<?xml version="1.0" encoding="utf-8"?>\n'
-                    '<Deck xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
-                    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
-                    '  <NetDeckID>0</NetDeckID>\n'
-                    '  <PreconstructedDeckID>0</PreconstructedDeckID>\n'
-                )
-            else:
-                contents = path.read_text(encoding="utf-8").replace("</Deck>", "")
-
-            for id_, qty in entries:
-                contents += f'  <Cards CatID="{id_:.0f}" Quantity="{qty:.0f}"/>\n'
-
-            contents += "</Deck>"
-
-            path.write_text(contents, encoding="utf-8")
-            print(f"Updated {path.name} with {len(entries)} cards")
-            modified_files.append(path)
-
-        self.wishlists.clear()
-        return modified_files
 
 class WatchlistEntry:
     """Price history / tracking data (alerts, qty owned, etc) for one card / spreadsheet row."""
@@ -949,58 +896,16 @@ def write_back_card_rows(ws: xw.Sheet, wb: xw.Book, output_rows: list[CardRow]) 
 
     print(f"Successfully updated {file.path}\n")
 
-def dump_ids(files: list[XlsxFile]) -> Path:
-    """Open all xlsx files and generate a wishlist containing their tracked cards.
-
-    Return a path to the wishlist file.
-    """
-    excel_app = None
-    wishlist_handler = WishlistHandler()
-
-    try:
-        excel_app = xw.App(visible=False)
-        for file in files:
-            wb = excel_app.books.open(file.path)
-            ws = wb.sheets[0]
-            last_row = ws.range((ws.cells.last_cell.row, file.cols.index("id") + 1)).end("up").row
-            rows = ws.range(
-                (file.first_data_row, 1),
-                (last_row, len(file.cols)),
-            ).value
-
-            for row in rows:
-                id_ = row[file.cols.index("id")]
-                qty = row[file.cols.index("qty")]
-                sell_target_rule = row[file.cols.index("sell_target_rule")]
-                buy_target_rule = row[file.cols.index("buy_target_rule")]
-
-                # Skip cards that are only suggestions
-                if id_ is None or (qty <= 0 and not (sell_target_rule or buy_target_rule)):
-                    continue
-
-                wishlist_handler.add_to_wishlist(file.wishlist_dir, int(id_), "dump")
-
-            wb.close()
-    finally:
-        if excel_app is not None:
-            excel_app.quit()
-
-    wishlists = wishlist_handler.flush()
-    if len(wishlists) == 0:
-        raise RuntimeError("Failed to dump ids")
-
-    return wishlists[0]
-
 def update_xlsx(file: XlsxFile) -> None:
     """Update all data in the tracker spreadsheet using today's prices."""
     token = _CURRENT_XLSX.set(file)
     try:
         print(f"=== Updating {file.path} ===")
 
-        successfulUpdate = True
+        updated_successfully = True
         logger = None
         excel_app = xw.App(visible=False)
-        wishlist_handler = WishlistHandler()
+        wishlist_handler = WishlistHandler(file.wishlist_dir)
 
         if not file.path.exists():
             temp_book = xw.Book()
@@ -1049,12 +954,12 @@ def update_xlsx(file: XlsxFile) -> None:
 
         except Exception as e:
             print(f"Error occurred while updating {file.path}: {e}")
-            successfulUpdate = False
+            updated_successfully = False
         finally:
             if logger is not None:
                 logger.close()
 
-            if successfulUpdate:
+            if updated_successfully:
                 wishlist_handler.flush()
                 ws.cells(1, 2).color = None
             else:
@@ -1071,7 +976,6 @@ def process_order(
         wishlist_handler: WishlistHandler,
     ) -> None:
     """Update the entry, spreadsheet, log, and wishlist based on the result of the order command."""
-    file = _CURRENT_XLSX.get()
     if not (order_cmd := entry.pending_order):
         return
 
@@ -1083,13 +987,13 @@ def process_order(
         buy_price = prices[0] if len(prices) > 0 else None
         transaction = entry.buy(qty, buy_price)
         logger.add_transaction(transaction)
-        wishlist_handler.add_to_wishlist(file.wishlist_dir, entry.id_, "buy", entry.buy_from, entry.qty)
+        wishlist_handler.add_to_wishlist(entry.id_, "buy", entry.buy_from, entry.qty)
 
     elif action == "s": # sell - s[qty];<price>
         sell_price = prices[0] if len(prices) > 0 else None
         transaction = entry.sell(qty, sell_price)
         logger.add_transaction(transaction)
-        wishlist_handler.add_to_wishlist(file.wishlist_dir, entry.id_, "sell", entry.sell_to, qty)
+        wishlist_handler.add_to_wishlist(entry.id_, "sell", entry.sell_to, qty)
 
     elif action == "r": # revise
         old = logger.get_last_transaction(entry.id_)
@@ -1248,12 +1152,6 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--dump",
-        action="store_true",
-        help="Dump all ids into a .dek file",
-    )
-
-    parser.add_argument(
         "--debug",
         action="store_true",
         help="Only touch the debug spreadsheet and log",
@@ -1261,11 +1159,7 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    if args.dump:
-        files = [file for file in CONFIG.xlsx.values() if not file.ignore_for_ext_prices]
-        dump_ids(files)
-
-    elif args.debug:
+    if args.debug:
         update_xlsx(CONFIG.xlsx["debug"])
 
     elif args.file:

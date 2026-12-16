@@ -1,7 +1,6 @@
 import gzip
 import sqlite3
 import tempfile
-
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from io import BytesIO
@@ -15,14 +14,13 @@ import requests
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.db import get_db_connection
 from mtgo_sheets.models import CardDef
-from mtgo_sheets.tracker import dump_ids
 from mtgo_sheets.util import clean_collector_no
+from mtgo_sheets.wishlist import dump_ids
 
 SCRYFALL_HEADERS = {
     "User-Agent": "MTGSetLegalityApp/1.0",
     "Accept": "*/*",
 }
-
 
 def extract_variant_data(card: dict[str, Any] | None, is_foil: bool) -> dict[str, str]:
     """Parse a Scryfall card entry to determine printing details."""
