@@ -114,7 +114,7 @@ def test_fetch_defs_retrieves_correct_records(db_conn: sqlite3.Connection) -> No
     with mock.patch("mtgo_sheets.updater.requests.get", side_effect=[resp_defs, resp_cat, resp_stream]):
         cards = fetch_defs_data(db_conn)
 
-    by_id = {c.id_: c for c in cards}
+    by_id = {card.id: card for card in cards}
 
     assert by_id[123].base_printing is False
     assert by_id[123].variant_data["treatment"] == "borderless"

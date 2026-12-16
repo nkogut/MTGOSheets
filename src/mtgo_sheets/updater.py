@@ -134,7 +134,7 @@ def fetch_defs_data(conn: sqlite3.Connection) -> list[CardDef]:
 
         card_defs_list.append(
             CardDef(
-                id_=id_,
+                id=id_,
                 name=attrs["name"],
                 set_code=attrs["cardset"],
                 foil=is_foil,
@@ -167,7 +167,7 @@ def update_defs_from_zip(conn: sqlite3.Connection, defs: list[CardDef]) -> None:
     conn.executemany(
         """
         INSERT INTO defs (id, name, set_, foil, base_printing, variant_data, rarity)
-        VALUES (:id_, :name, :set_code, :foil, :base_printing, :variant_data_json, :rarity)
+        VALUES (:id, :name, :set_code, :foil, :base_printing, :variant_data_json, :rarity)
         ON CONFLICT(id) DO NOTHING
         """,
         [

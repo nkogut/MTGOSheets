@@ -9,7 +9,6 @@ import pytest
 
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.tracker import (
-    TransactionLogger,
     WishlistHandler,
     create_entries_from_rows,
     display_alerts,
@@ -19,6 +18,7 @@ from mtgo_sheets.tracker import (
     update_xlsx,
     write_back_card_rows,
 )
+from mtgo_sheets.tx_logger import TransactionLogger
 from mtgo_sheets.updater import update_db_with_prices, update_defs_from_zip
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeBook, FakeSheet
@@ -79,7 +79,7 @@ def test_create_entries_from_rows(db_conn: sqlite3.Connection) -> None:
 
     entries, failed = create_entries_from_rows(db_conn, rows)
     assert len(entries) == 1
-    assert entries[0].id_ == 101
+    assert entries[0].id == 101
 
     assert len(failed) == 1
     assert failed[0]["id"] == 999

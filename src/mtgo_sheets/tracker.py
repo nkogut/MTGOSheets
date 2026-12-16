@@ -16,6 +16,7 @@ from mtgo_sheets import util
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.db import get_db_connection
 from mtgo_sheets.models import CardDef, CardRow, ExtPriceMap, Transaction
+from mtgo_sheets.tx_logger import TransactionLogger
 from mtgo_sheets.wishlist import WishlistHandler
 
 INVALID_EXT_BUY_PRICE = 0
@@ -24,121 +25,6 @@ DEFAULT_VENDOR = "goat"
 
 # Context variable to hold the currently processing XlsxFile across function calls
 _CURRENT_XLSX: ContextVar[XlsxFile] = ContextVar("current_xlsx")
-
-
-class TransactionLogger:
-    """Maintain transaction records. Update an xlsx files with new and revised transactions."""
-
-    def __init__(self, path: Path, cols: list[str], excel_app: xw.main.App) -> None:
-        self.COL_NAME_TRANSLATION_MAP = {"id": "id_",} # Alt names for cols
-        self.path = path
-        self.cols = cols
-        if not self.path.exists():
-            self.wb = excel_app.books.add()
-            self.ws = self.wb.sheets[0]
-            self.ws.range((1, 1)).value = self.cols
-            self.wb.save(path)
-        else:
-            util.assert_editable(self.path)
-            self.wb = excel_app.books.open(self.path)
-            self.ws = self.wb.sheets[0]
-
-        self._load_stored_transactions()
-        self.transactions: list[Transaction] = []
-        self.revisions: list[tuple[int, Transaction]] = []
-        self.closed = False
-
-    def add_transaction(self, tx: Transaction) -> None:
-        """Insert calculated/metadata fields into a transaction and store them until writeback on close."""
-        self._check_closed()
-        tx.date = tx.date or CONFIG.today
-        tx.price_total = tx.price_each * tx.qty
-        if tx.net_each is not None:
-            tx.net_total = tx.net_each * tx.qty
-
-        if tx.action == "revise":
-            self._revise_transaction(tx)
-        else:
-            self.transactions.append(tx)
-
-    def get_last_transaction(self, id_: int) -> Transaction | None:
-        """Return the last transaction for this id or None."""
-        self._check_closed()
-        idx = self._get_last_transaction_idx(id_)
-        if idx is None:
-            return None
-        return self.stored_data[idx]
-
-    def close(self) -> None:
-        """Commit all changes, then saves and exits the log workbook."""
-        self._check_closed()
-        for idx, revision in self.revisions:
-            rev_dict = revision.model_dump()
-            self.ws.range((idx + 2, 1)).value = [
-                rev_dict.get(self.COL_NAME_TRANSLATION_MAP.get(col, col), "")
-                for col in self.cols
-            ]
-
-        next_row = self.ws.range((self.ws.cells.last_cell.row, self.cols.index("id") + 1)).end("up").row + 1
-        new_rows = []
-        for transaction in self.transactions:
-            tx_dict = transaction.model_dump()
-            new_rows.append([
-                tx_dict.get(self.COL_NAME_TRANSLATION_MAP.get(col, col), "")
-                for col in self.cols
-            ])
-        self.ws.range((next_row, 1)).value = new_rows
-
-        self.wb.save()
-        self.wb.close()
-        self.closed = True
-
-    def _check_closed(self) -> None:
-        if self.closed:
-            raise RuntimeError("The logger is closed. Open a new instance for future usage")
-
-    def _load_stored_transactions(self) -> None:
-        """Read stored transactions from xlsx file and update self.stored_transcations."""
-        last_row = self.ws.range((self.ws.cells.last_cell.row, self.cols.index("id") + 1)).end("up").row
-        if last_row == 1:
-            # no data rows, just the header
-            self.stored_data = []
-            return
-
-        rows = self.ws.range((2, 1), (last_row, len(self.cols))).value
-        self.stored_data = [
-            Transaction(
-                **{
-                    self.COL_NAME_TRANSLATION_MAP.get(key, key): value
-                    for key, value in zip(self.cols, row, strict=True)
-                }
-            )
-            for row in rows
-            if any(value is not None for value in row)
-        ]
-
-    def _get_last_transaction_idx(self, id_: int) -> int | None:
-        """Return the index of the last transaction for this id or None.
-
-        Index is equivalent to row (plus the offset for the header row).
-        """
-        return next(
-            (i for i in range(len(self.stored_data) - 1, -1, -1)
-            if self.stored_data[i].id_ == id_),
-            None,
-        )
-
-    def _revise_transaction(self, revision: Transaction) -> None:
-        """Replace a transaction that has already been comitted with a revised version."""
-        self._check_closed()
-        if (idx := self._get_last_transaction_idx(revision.id_)) is None:
-            return
-        revision.action = revision.old_action or ""
-
-        if revision.notes is None:
-            revision.notes = ""
-        revision.notes += f" - Revised {CONFIG.today} - original cmd: {revision.old_cmd}"
-        self.revisions.append((idx, revision))
 
 class WatchlistEntry:
     """Price history / tracking data (alerts, qty owned, etc) for one card / spreadsheet row."""
@@ -153,7 +39,7 @@ class WatchlistEntry:
         """Initialize pricing history stats and tracking metadata."""
         self.active = True
 
-        self.id_ = card_def.id_
+        self.id = card_def.id
         self.name = capwords(card_def.name)
         self.set_code = card_def.set_code.upper()
         self.foil = card_def.foil
@@ -205,7 +91,7 @@ class WatchlistEntry:
 
         return Transaction(
             action="buy",
-            id_=self.id_,
+            id=self.id,
             name=self.name,
             price_each=price,
             qty=buy_qty,
@@ -229,7 +115,7 @@ class WatchlistEntry:
 
         return Transaction(
             action="sell",
-            id_=self.id_,
+            id=self.id,
             name=self.name,
             price_each=price,
             net_each=(price - self.purchase_price),
@@ -244,14 +130,14 @@ class WatchlistEntry:
         data = {}
 
         # Card + Entry Metadata
-        data["id"]              = self.id_
-        data["name"]            = self.name
-        data["set"]             = self.set_code
-        data["notes"]           = self.notes
-        data["tag"]             = self.tag
-        data["foil"]            = self.foil
-        data["last_purchase_date"]    = self.last_purchase_date
-        data["qty"]             = self.qty
+        data["id"]                  = self.id
+        data["name"]                = self.name
+        data["set"]                 = self.set_code
+        data["notes"]               = self.notes
+        data["tag"]                 = self.tag
+        data["foil"]                = self.foil
+        data["last_purchase_date"]  = self.last_purchase_date
+        data["qty"]                 = self.qty
 
         # Prices
         data["purchase_price"]  = self.purchase_price
@@ -278,7 +164,7 @@ class WatchlistEntry:
 
         Initialize state for: self.buy_from, self.sell_to, self.buy_price, self.sell_price.
         """
-        id_str = str(self.id_)
+        id_str = str(self.id)
         if ext_prices and any(id_str in vendor_prices for vendor_prices in ext_prices.values()):
             # Only consider vendors that have stock
             active_vendors = [v for v, p in ext_prices.items() if id_str in p]
@@ -474,11 +360,11 @@ def get_suggested_cards(
         ext_suggestion_ids=ext_suggestion_ids
     )
 
-    ids = [d.id_ for d in defs]
+    ids = [d.id for d in defs]
     prices_map = util.get_price_lists(conn, ids)
 
     for def_entry in defs:
-        if (id_ := def_entry.id_) not in prices_map:
+        if (id_ := def_entry.id) not in prices_map:
             continue
 
         entry = WatchlistEntry(
@@ -523,7 +409,7 @@ def get_suggested_cards(
                 continue
         else:
             # Add additional information to the entry from the external source
-            for col_name, val in ext_suggestion_data[entry.id_].items():
+            for col_name, val in ext_suggestion_data[entry.id].items():
                 if col_name not in entry_dict:
                     print(f"Warning: column {col_name} from external suggestion source was not present in the original entry. It may not appear in the spreadsheet.")
                 entry_dict[col_name] = val
@@ -601,7 +487,7 @@ def build_suggestions_query(
     rows = conn.execute(query, query_params).fetchall()
     return [
         CardDef(
-            id_=row[0],
+            id=row[0],
             name=row[1],
             set_code=row[2],
             foil=bool(row[3]),
@@ -714,7 +600,7 @@ def create_entries_from_rows(
             ids,
         ).fetchall():
             defs_map[attr[0]] = CardDef(
-                id_=attr[0],
+                id=attr[0],
                 name=attr[1],
                 set_code=attr[2],
                 foil=bool(attr[3]),
@@ -760,7 +646,7 @@ def process_entries(
             if entry.hit:
                 alerts[entry.hit].append(entry.alert_msg)
         elif entry.qty == -1:
-            suggested_last_time.append(entry.id_)
+            suggested_last_time.append(entry.id)
 
     return output_rows, suggested_last_time, alerts
 
@@ -987,16 +873,16 @@ def process_order(
         buy_price = prices[0] if len(prices) > 0 else None
         transaction = entry.buy(qty, buy_price)
         logger.add_transaction(transaction)
-        wishlist_handler.add_to_wishlist(entry.id_, "buy", entry.buy_from, entry.qty)
+        wishlist_handler.add_to_wishlist(entry.id, "buy", entry.buy_from, entry.qty)
 
     elif action == "s": # sell - s[qty];<price>
         sell_price = prices[0] if len(prices) > 0 else None
         transaction = entry.sell(qty, sell_price)
         logger.add_transaction(transaction)
-        wishlist_handler.add_to_wishlist(entry.id_, "sell", entry.sell_to, qty)
+        wishlist_handler.add_to_wishlist(entry.id, "sell", entry.sell_to, qty)
 
     elif action == "r": # revise
-        old = logger.get_last_transaction(entry.id_)
+        old = logger.get_last_transaction(entry.id)
         if old is None:
             raise ValueError(f"Unable to undo a past transaction for {entry.name}")
         logger.add_transaction(process_revise_order(entry, qty, prices, old))
@@ -1029,7 +915,7 @@ def process_arb_order(entry: WatchlistEntry, qty: int, prices: list[float]) -> T
 
     return Transaction(
         action="arb",
-        id_=entry.id_,
+        id=entry.id,
         name=entry.name,
         price_each=buy_price,
         net_each=(sell_price - buy_price),

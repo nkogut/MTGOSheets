@@ -41,7 +41,7 @@ def get_def(conn: sqlite3.Connection, id_: int) -> CardDef:
     id_, name, set_code, foil, base_printing, variant_data_json, rarity = row
 
     return CardDef(
-        id_=id_,
+        id=id_,
         name=name,
         set_code=set_code,
         foil=bool(foil),

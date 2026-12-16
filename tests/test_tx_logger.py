@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from mtgo_sheets.config import CONFIG
 from mtgo_sheets.models import Transaction
-from mtgo_sheets.tracker import TransactionLogger
+from mtgo_sheets.tx_logger import TransactionLogger
 from tests.xlsx_fakes import FakeApp, FakeBook
 
 LOG_COLS = [
@@ -19,20 +19,20 @@ LOG_COLS = [
 
 def test_transaction_required_fields() -> None:
     """Verify Transaction object validates all required fields for each action type."""
-    buy_tx = Transaction(action="buy", id_=123, name="Opt", price_each=0.004, qty=4, vendor="goat", holdings=4)
+    buy_tx = Transaction(action="buy", id=123, name="Opt", price_each=0.004, qty=4, vendor="goat", holdings=4)
     assert buy_tx.action == "buy"
 
     with pytest.raises(ValidationError, match="Invalid action unknown"):
-        Transaction(action="unknown", id_=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=1)
+        Transaction(action="unknown", id=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=1)
 
     with pytest.raises(ValidationError, match="Missing required fields for action 'sell': 'net_each'"):
-        Transaction(action="sell", id_=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=0)
+        Transaction(action="sell", id=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=0)
 
     with pytest.raises(ValidationError, match="Missing required fields for action 'arb': 'net_each'"):
-        Transaction(action="arb", id_=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=0)
+        Transaction(action="arb", id=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=0)
 
     with pytest.raises(ValidationError, match="Missing required fields for action 'revise': 'old_action', 'old_cmd'"):
-        Transaction(action="revise", id_=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=1)
+        Transaction(action="revise", id=123, name="Opt", price_each=0.004, qty=1, vendor="goat", holdings=1)
 
 
 def test_logger_initializes_fresh_workbook_and_appends_transactions(
@@ -44,10 +44,10 @@ def test_logger_initializes_fresh_workbook_and_appends_transactions(
 
     logger = TransactionLogger(log_path, LOG_COLS, fake_app)
     assert log_path.exists()
-    assert logger.stored_data == []
+    assert logger.stored_transactions == []
 
-    buy_tx = Transaction(action="buy", id_=123, name="Lightning Bolt", price_each=0.003, qty=4, vendor="goat", holdings=4)
-    sell_tx = Transaction(action="sell", id_=123, name="Lightning Bolt", price_each=0.007, net_each=0.004, qty=2, vendor="goat", holdings=2)
+    buy_tx = Transaction(action="buy", id=123, name="Lightning Bolt", price_each=0.003, qty=4, vendor="goat", holdings=4)
+    sell_tx = Transaction(action="sell", id=123, name="Lightning Bolt", price_each=0.007, net_each=0.004, qty=2, vendor="goat", holdings=2)
     logger.add_transaction(buy_tx)
     logger.add_transaction(sell_tx)
     logger.close()
@@ -75,7 +75,7 @@ def test_logger_loads_existing_workbook_and_finds_last_transaction(tmp_path: Pat
 
     logger = TransactionLogger(log_path, LOG_COLS, fake_app)
 
-    assert len(logger.stored_data) == 3
+    assert len(logger.stored_transactions) == 3
 
     # Test most recent card with multiple entries
     last_tx_123 = logger.get_last_transaction(123)
@@ -122,7 +122,7 @@ def test_logger_revises_existing_transaction(tmp_path: Path, fake_app: FakeApp) 
     logger.add_transaction(revised_tx)
 
     # Test revising an id with no associated tx - should be ignored
-    unmatched_rev = revised_tx.model_copy(update={"id_": 999, "action": "revise"})
+    unmatched_rev = revised_tx.model_copy(update={"id": 999, "action": "revise"})
     logger.add_transaction(unmatched_rev)
     logger.close()
 

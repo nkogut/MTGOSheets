@@ -347,7 +347,7 @@ def test_revise_arb_order(sample_card_def: CardDef) -> None:
     )
     old_arb = Transaction(
         action="arb",
-        id_=123,
+        id=123,
         name="Lightning Bolt",
         price_each=0.002,
         net_each=0.003,

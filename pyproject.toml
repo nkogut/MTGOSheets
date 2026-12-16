@@ -52,7 +52,7 @@ select = [
     "RET",  # return statements
 ]
 
-ignore = ["D100", "D104", "D107", "E731", "PLR2004", "UP015"]
+ignore = ["D100", "D104", "D105", "D107", "E731", "PLR2004", "UP015"]
 
 dummy-variable-rgx = "^(_|_.*)$" # Recognize dummy vars like "_"
 
