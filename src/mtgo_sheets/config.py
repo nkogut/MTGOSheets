@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import datetime
-from decimal import Decimal
 import numbers
 import operator
 import os
-from pathlib import Path
-from typing import Any, Callable
 import tomllib
+from collections.abc import Callable
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
 from mtgo_sheets.models import CardRow
 
 ROOT = Path(__file__).resolve().parents[2]
-TOML_PATH = ROOT / "config.toml"
+CFG_FILE_NAME = os.environ.get("MTGO_SHEETS_CONFIG") or "config.toml"
+TOML_PATH = (ROOT / CFG_FILE_NAME).resolve()
 
 OPERATOR_MAP = {
     "==": operator.eq,
@@ -239,9 +241,8 @@ def compile_sort_fn(
     return sort_fn
 
 def load_config(path: Path | None = None) -> AppConfig:
+    """Load and validate all configuration options from a TOML file."""
     target = path or TOML_PATH
-    if not target.exists():
-        target = ROOT / "tests/mock0.toml"
     toml_data = tomllib.loads(target.read_text(encoding="utf-8"))
     return AppConfig(**toml_data)
 

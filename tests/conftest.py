@@ -1,21 +1,20 @@
 from __future__ import annotations
+
+import os
+import sqlite3
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
 import pytest
-import sqlite3
 
 from mtgo_sheets import config, db, tracker
 from mtgo_sheets.models import CardDef
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeApp, FakeBook
 
-# Override CONFIG in each module
-mock_cfg = config.load_config(Path(__file__).with_name("mock0.toml"))
-config.CONFIG = mock_cfg
-tracker.CONFIG = mock_cfg
-
+# Override config.toml with the main test configuration
+os.environ["MTGO_SHEETS_CONFIG"] = str(Path(__file__).with_name("mock0.toml"))
 
 @pytest.fixture
 def fake_app(monkeypatch: pytest.MonkeyPatch) -> Any:
