@@ -1,14 +1,15 @@
 # type: ignore[arg-type]
 
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 import orjson as json
 import pytest
 
 from mtgo_sheets.config import CONFIG, XlsxFile
-from mtgo_sheets.tracker import get_suggested_cards, parse_suggestion_opts_from_sheet, update_blacklist
+from mtgo_sheets.suggestions import get_suggested_cards
+from mtgo_sheets.tracker import parse_suggestion_opts_from_sheet, update_blacklist
 from mtgo_sheets.updater import update_db_with_prices, update_defs_from_zip
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeSheet
@@ -82,6 +83,8 @@ def _base_opts(**overrides: Any) -> dict[str, Any]:
         "skip_names": set(),
         "modern_only": True,
         "allow_standard": False,
+        "allow_foil": False,
+        "allow_variants": False,
         "price": None,
         "age": None,
         "lowest_max": None,
@@ -172,11 +175,14 @@ def test_suggestions_sorting(
     assert [r["id"] for r in sorted_by_cfg] == [1010, 2010, 2910, 2920]
 
 
-def test_external_suggestions_source_bypassses_filters(seeded_db: sqlite3.Connection, tmp_path: Path, fake_app) -> None:
+def test_external_suggestions_source_bypasses_filters(seeded_db: sqlite3.Connection, tmp_path: Path, fake_app) -> None:
     """Verify external_suggestions_path is the source of truth - that exactly its IDs are considered."""
     missing_path = tmp_path / "missing.xlsx"
+    opts = _base_opts()
+    opts["allow_foils"] = True
+    opts["allow_variants"]= True
     with pytest.raises(FileNotFoundError):
-        get_suggested_cards(seeded_db, fake_app, _base_opts(), [], external_suggestions_path=missing_path)
+        get_suggested_cards(seeded_db, fake_app, opts, [], external_suggestions_path=missing_path)
 
     ext_path = tmp_path / "ext_suggestions.xlsx"
     wb = fake_app.books.open(ext_path)
@@ -185,7 +191,7 @@ def test_external_suggestions_source_bypassses_filters(seeded_db: sqlite3.Connec
     # Verify columns - Missing ID column raises ValueError
     ws.range((1, 1)).value = [["name", "notes"]]
     with pytest.raises(ValueError, match="missing a header row or the 'id' column"):
-        get_suggested_cards(seeded_db, fake_app, _base_opts(), [], external_suggestions_path=ext_path)
+        get_suggested_cards(seeded_db, fake_app, opts, [], external_suggestions_path=ext_path)
 
     ws.used_range.clear_contents()
     ws.range((1, 1)).value = [
@@ -195,7 +201,7 @@ def test_external_suggestions_source_bypassses_filters(seeded_db: sqlite3.Connec
         [2923, "foil variant", "foil-var"],
     ]
 
-    rows = get_suggested_cards(seeded_db, fake_app, _base_opts(), [], external_suggestions_path=ext_path)
+    rows = get_suggested_cards(seeded_db, fake_app, opts, [], external_suggestions_path=ext_path)
     by_id = {r["id"]: r for r in rows}
     assert set(by_id.keys()) == {2921, 2922, 2923}
     assert by_id[2921]["foil"] is True

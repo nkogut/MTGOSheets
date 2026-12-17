@@ -14,7 +14,10 @@ db = "data/prices.db" # SQLite DB containing price histories and card metadata
 
 [lists]
 # Options to be included in the suggestion configuration panel on the sheet
-suggestion_option_keys = ["price_change", "dist_from_min", "lowest_max", "age", "price", "modern_only", "allow_standard", "enabled"]
+suggestion_option_keys = [
+    "price_change", "dist_from_min", "lowest_max", "age", "price",
+    "modern_only", "allow_standard", "allow_foils", "allow_variants", "enabled"
+]
 
 # Sets to ignore suggestions from. Note: blacklisted cards are stored in a dedicated file (configured above)
 suggestion_set_blacklist = ["van", "j25"] # Ignore Vanguard (Avatars) and Jumpstart 25

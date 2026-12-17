@@ -56,6 +56,10 @@ ignore = ["D100", "D104", "D105", "D107", "E731", "PLR2004", "UP015"]
 
 dummy-variable-rgx = "^(_|_.*)$" # Recognize dummy vars like "_"
 
+[tool.ruff.lint.pylint]
+max-args = 7
+max-positional-args = 7
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["D", "ANN", "ARG"]
 

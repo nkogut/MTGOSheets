@@ -2,7 +2,6 @@ import argparse
 import sqlite3
 from collections import defaultdict
 from contextvars import ContextVar
-from pathlib import Path
 from string import capwords
 from typing import Any
 
@@ -12,239 +11,14 @@ import xlwings as xw
 from mtgo_sheets import util
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.db import get_db_connection
-from mtgo_sheets.watchlist_entries import WatchlistEntry
 from mtgo_sheets.models import CardDef, CardRow, ExtPriceMap
+from mtgo_sheets.suggestions import get_suggested_cards
 from mtgo_sheets.tx_logger import TransactionLogger
+from mtgo_sheets.watchlist_entries import WatchlistEntry
 from mtgo_sheets.wishlist import WishlistHandler
 
 # Context variable to hold the currently processing XlsxFile across function calls
 _CURRENT_XLSX: ContextVar[XlsxFile] = ContextVar("current_xlsx")
-
-def get_suggested_cards(
-    conn: sqlite3.Connection,
-    excel_app: xw.main.App,
-    opts: dict[str, Any],
-    suggested_last_time: list[int],
-    external_suggestions_path: Path | None = None,
-    ext_prices: ExtPriceMap | None = None,
-) -> list[CardRow]:
-    """Apply filters from user defined opts and return all matching cards."""
-    suggested_rows = []
-
-    allow_foils = False # default
-    ext_suggestion_data: dict[int, dict[str, Any]] | None = None
-    ext_suggestion_ids = None
-    if external_suggestions_path is not None:
-        # Only consider ids from an xlsx file at this path.
-        # A header is required to define each column's contents.
-        # An id column is required. All other columns are optional but must map to a column in the entry rows
-        allow_foils = True
-        if not external_suggestions_path.exists():
-            raise FileNotFoundError(f"External suggestions file {external_suggestions_path} does not exist")
-
-        wb = excel_app.books.open(external_suggestions_path)
-        ws = wb.sheets[0]
-        data = ws.used_range.options(ndim=2).value # ndim=2 forces a 2D list even if there is only 1 row
-        if data:
-            header = data[0]
-            col_names = [
-                str(name).strip().lower()
-                if name is not None else ""
-                for name in header
-            ]
-
-            if "id" not in col_names:
-                raise ValueError(f"External suggestions xlsx is missing a header row or the 'id' column")
-            id_idx = header.index("id")
-
-            ext_suggestion_data = { # {id: {'col 1': val 1}} = {
-                int(row[id_idx]): {
-                    col_name: value
-                    for col_name, value in zip(header, row, strict=True)
-                    if col_name and col_name != "id"
-                }
-                for row in data[1:]
-                if row[id_idx] is not None
-            }
-            ext_suggestion_ids = [str(id_) for id_ in ext_suggestion_data]
-
-    defs = build_suggestions_query(
-        conn,
-        skip_names=opts["skip_names"],
-        modern_only=opts["modern_only"],
-        allow_standard=opts["allow_standard"],
-        allow_foils=allow_foils,
-        ext_suggestion_ids=ext_suggestion_ids
-    )
-
-    ids = [d.id for d in defs]
-    prices_map = util.get_price_lists(conn, ids)
-
-    for def_entry in defs:
-        if (id_ := def_entry.id) not in prices_map:
-            continue
-
-        entry = WatchlistEntry(
-            vals={
-                "id": id_,
-                "qty": -1,
-                "tag": "auto",
-            },
-            card_def=def_entry,
-            price_hist=prices_map[id_],
-            ext_prices=ext_prices,
-        )
-
-        # Range allowed for the current price. Given with min/max in either order as '[price1];[price2]'
-        if (price_cmd := opts.get("price")):
-            prices = [float(price.strip()) for price in price_cmd.split(";")]
-            if not (min(prices) <= entry.sell_price and max(prices) >= entry.sell_price):
-                continue
-
-        if (age := opts.get("age")) and entry.age < age:
-            continue
-
-        if (lowest_max := opts.get("lowest_max")) and entry.price_data["max_6_mo"] < lowest_max:
-            # highest price of last  6 months is below target (i.e. card hasn't been valuable enough to care about)
-            continue
-
-        if (dist := opts.get("dist_from_min")) and (entry.sell_price / entry.price_data["min"]) > dist:
-            # current price is too far from lowest historical price
-            # TODO: allow user to specify time range to check in
-            continue
-
-        if (targets := opts.get("price_change")) and not satisfies_price_change_targets(entry, targets):
-            # price has not changed by the specified relative (pct)/absolute amount
-            continue
-
-        entry_dict = entry.to_dict()
-
-        if ext_suggestion_data is None:
-            # Only consider the base printing
-            # if ext suggestion data is provided, show all variants instead
-            if not def_entry.base_printing:
-                continue
-        else:
-            # Add additional information to the entry from the external source
-            for col_name, val in ext_suggestion_data[entry.id].items():
-                if col_name not in entry_dict:
-                    print(f"Warning: column {col_name} from external suggestion source was not present in the original entry. It may not appear in the spreadsheet.")
-                entry_dict[col_name] = val
-
-        suggested_rows.append(entry_dict)
-
-    print(f"Found {len(suggested_rows)} cards to suggest")
-
-    return sorted(suggested_rows, key=lambda x: (x["id"] in suggested_last_time, x["name"])) # New on top
-
-def build_suggestions_query(
-    conn: sqlite3.Connection,
-    skip_names: set[str] | None = None,
-    modern_only: bool = True,
-    allow_standard: bool = False,
-    allow_foils: bool = False,
-    ext_suggestion_ids: list[str] | None = None
-) -> list[CardDef]:
-    """Query the DB for all cards matching the criteria.
-
-    Return a card definition for each id that fulfills all requirements.
-    This serves as the first layer of filtering for suggested cards.
-    """
-    query_params = []
-    conditions = []
-    skip_names = skip_names or set()
-    skip_keywords = {"booster"}
-    need_legalities = modern_only or not allow_standard
-
-    if ext_suggestion_ids is not None:
-        conditions.append(f"id IN ({', '.join('?' for _ in ext_suggestion_ids)})",)
-        query_params.extend(ext_suggestion_ids)
-
-    if not allow_foils:
-        conditions.append("foil = FALSE")
-
-    # Skip exact card names
-    conditions.append(f"LOWER(name) NOT IN ({', '.join('?' for _ in skip_names)})")
-    query_params.extend(name.lower() for name in skip_names)
-
-    # Skip keyword within names
-    conditions.extend("LOWER(name) NOT LIKE ?" for _ in skip_keywords)
-    query_params.extend(f"%{keyword.lower()}%" for keyword in skip_keywords)
-    blacklisted_sets: list[str] = CONFIG.lists.suggestion_set_blacklist.copy()
-
-    if need_legalities:
-        try:
-            set_legalities = json.loads(CONFIG.paths.set_legalities.read_bytes())
-        except (FileNotFoundError, json.JSONDecodeError) as e:
-            print(f"Warning: failed to update set legalities: {e}")
-            set_legalities = {}
-
-        if modern_only:
-            modern_sets = set_legalities.get("modern", [])
-            if not modern_sets:
-                print("Warning: failed to update modern legal sets")
-
-            conditions.append(f"LOWER(set_) IN ({', '.join('?' for _ in modern_sets)})")
-            query_params.extend(modern_sets)
-
-        if not allow_standard:
-            standard_sets = set_legalities.get("standard", [])
-            if not standard_sets:
-                print("Warning: failed to update standard legal sets")
-            blacklisted_sets.extend(standard_sets)
-
-    if blacklisted_sets:
-        conditions.append(f"LOWER(set_) NOT IN ({', '.join('?' for _ in blacklisted_sets)})")
-        query_params.extend(blacklisted_sets)
-
-    query = "SELECT id, name, set_, foil, base_printing, variant_data, rarity FROM defs"
-    if conditions:
-        query += " WHERE " + "\nAND ".join(conditions)
-
-    rows = conn.execute(query, query_params).fetchall()
-    return [
-        CardDef(
-            id=row[0],
-            name=row[1],
-            set_code=row[2],
-            foil=bool(row[3]),
-            base_printing=bool(row[4]),
-            variant_data=json.loads(row[5]),
-            rarity=row[6] if row[6] is not None else "",
-        )
-        for row in rows
-    ]
-
-def satisfies_price_change_targets(entry: WatchlistEntry, targets: str) -> bool:
-    """Return True if the card meets all price change targets.
-
-    Targets are supplied by the user as suggestion options like:
-        '[days ago 1];[target change since then 1]<%> | [days ago 2];[target change since then 2]<%> | ...'
-    """
-    for raw_cmd in (cmd.strip() for cmd in targets.split("|")):
-        pct = "%" in raw_cmd
-        cmd = raw_cmd.rstrip("%").strip()
-
-        days_ago_str, target_str = cmd.split(";")
-        days_ago = int(days_ago_str) + 1
-        target = float(target_str)
-        if pct:
-            target /= 100
-
-        if days_ago > entry.age:
-            continue
-
-        old = entry.price_hist[-days_ago]
-        new = entry.price_hist[-1]
-        value = (new - old) / old if pct else new - old
-
-        if target > 0:
-            if value < target:
-                return False
-        elif value > target:
-            return False
-
-    return True
 
 def parse_cards_from_sheet(conn: sqlite3.Connection, ws: xw.Sheet) -> list[CardRow]:
     """Parse card data from each row of the sheet and return a CardRow for each.
@@ -509,6 +283,7 @@ def update_xlsx(file: XlsxFile) -> None:
                     )
                 else:
                     suggested_rows = []
+                print(f"Found {len(suggested_rows)} cards to suggest")
 
             if file.sort_fn is not None:
                 output_rows = sorted(output_rows, key=file.sort_fn)
