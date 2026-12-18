@@ -51,7 +51,7 @@ def test_parse_cards_from_sheet(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile)
     _seed_tracker_db(db_conn)
     ws = FakeSheet()
 
-    assert parse_cards_from_sheet(db_conn, ws) == [] # Empty sheet
+    assert parse_cards_from_sheet(db_conn, ws, xlsx_cfg) == [] # Empty sheet
 
     ws.range((xlsx_cfg.first_data_row, 1)).value = [
         _dict_to_row(xlsx_cfg.cols, {"id": None, "name": None, "qty": 1}), # Skip - no id/name
@@ -63,7 +63,7 @@ def test_parse_cards_from_sheet(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile)
         _dict_to_row(xlsx_cfg.cols, {"id": 101, "name": "Opt", "set": "FDN", "qty": 2}),
     ]
 
-    parsed = parse_cards_from_sheet(db_conn, ws)
+    parsed = parse_cards_from_sheet(db_conn, ws, xlsx_cfg)
     assert len(parsed) == 2
     assert parsed[0]["id"] == 102
     assert parsed[1]["id"] == 101
@@ -186,7 +186,7 @@ def test_write_back_card_rows(xlsx_cfg: XlsxFile) -> None:
     new_rows = [{"id": 101, "name": "Opt", "qty": 4}]
 
     # Fake mtime changing, indicating successful write
-    write_back_card_rows(ws, wb, new_rows)
+    write_back_card_rows(ws, wb, xlsx_cfg, new_rows)
 
     assert str(CONFIG.today) in ws.cells(1, 2).value # "Last Updated" date cell
     assert ws.cells(xlsx_cfg.first_data_row, 1).value == 101
@@ -195,7 +195,7 @@ def test_write_back_card_rows(xlsx_cfg: XlsxFile) -> None:
     # Fake no mtime change indicating locked file (no data saved)
     wb.simulate_locked = True
     with pytest.raises(OSError, match="Unable to save the Excel file"):
-        write_back_card_rows(ws, wb, new_rows)
+        write_back_card_rows(ws, wb, xlsx_cfg, new_rows)
 
 
 def test_display_alerts(capsys: pytest.CaptureFixture[str]) -> None:

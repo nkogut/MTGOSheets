@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from mtgo_sheets import config, db, tracker
+from mtgo_sheets import config, db
 from mtgo_sheets.models import CardDef
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeApp, FakeBook
@@ -30,10 +30,10 @@ def fake_app(monkeypatch: pytest.MonkeyPatch) -> Any:
     return app
 
 @pytest.fixture
-def xlsx_cfg(tmp_path: Path) -> Generator[config.XlsxFile]:
+def xlsx_cfg(tmp_path: Path) -> config.XlsxFile:
     """Provide an active XlsxFile config with all file paths routed to pytest's tmp_path."""
     base_file = config.CONFIG.xlsx["main"]
-    file_cfg = base_file.model_copy(
+    return base_file.model_copy(
         update={
             "path": tmp_path / "sheet.xlsx",
             "log_path": tmp_path / "log.xlsx",
@@ -41,12 +41,6 @@ def xlsx_cfg(tmp_path: Path) -> Generator[config.XlsxFile]:
             "suggestion_card_blacklist": tmp_path / "blacklist.json",
         }
     )
-    # Set the active sheet context required by tracker helper functions
-    current_xlsx_var = getattr(tracker, "_CURRENT_XLSX")
-    token = current_xlsx_var.set(file_cfg)
-    yield file_cfg
-    current_xlsx_var.reset(token)
-
 
 @pytest.fixture
 def sample_card_def() -> CardDef:
