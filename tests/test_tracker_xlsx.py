@@ -1,5 +1,3 @@
-# type: ignore[arg-type]
-
 import sqlite3
 from datetime import timedelta
 from typing import Any
@@ -9,17 +7,16 @@ import pytest
 
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.tracker import (
-    WishlistHandler,
     create_entries_from_rows,
     display_alerts,
-    parse_cards_from_sheet,
     process_entries,
     process_order,
     update_xlsx,
-    write_back_card_rows,
 )
+from mtgo_sheets.tracker_workbook import TrackerWorkbook
 from mtgo_sheets.tx_logger import TransactionLogger
 from mtgo_sheets.updater import update_db_with_prices, update_defs_from_zip
+from mtgo_sheets.wishlist import WishlistHandler
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeBook, FakeSheet
 
@@ -46,12 +43,14 @@ def _dict_to_row(cols: list[str], data: dict[str, Any]) -> list[Any]:
     return [data.get(col) for col in cols]
 
 
-def test_parse_cards_from_sheet(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile) -> None:
+def test_parse_cards_from_sheet(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile, fake_app: Any) -> None:
     """Verify parse_cards_from_sheet handles all cases: empty sheet, blank rows, name/id given."""
     _seed_tracker_db(db_conn)
     ws = FakeSheet()
+    sheet = TrackerWorkbook(xlsx_cfg, fake_app)
+    sheet.ws = ws # type: ignore[assignment]
 
-    assert parse_cards_from_sheet(db_conn, ws, xlsx_cfg) == [] # Empty sheet
+    assert sheet.parse_cards_from_sheet(db_conn) == [] # Empty sheet
 
     ws.range((xlsx_cfg.first_data_row, 1)).value = [
         _dict_to_row(xlsx_cfg.cols, {"id": None, "name": None, "qty": 1}), # Skip - no id/name
@@ -63,7 +62,7 @@ def test_parse_cards_from_sheet(db_conn: sqlite3.Connection, xlsx_cfg: XlsxFile)
         _dict_to_row(xlsx_cfg.cols, {"id": 101, "name": "Opt", "set": "FDN", "qty": 2}),
     ]
 
-    parsed = parse_cards_from_sheet(db_conn, ws, xlsx_cfg)
+    parsed = sheet.parse_cards_from_sheet(db_conn)
     assert len(parsed) == 2
     assert parsed[0]["id"] == 102
     assert parsed[1]["id"] == 101
@@ -91,7 +90,6 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
 
     Entry attributes and alerts are updated. Trigger alerts are captured."""
     _seed_tracker_db(db_conn)
-    logger = TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, fake_app)
     wishlist_handler = WishlistHandler(base_dir=xlsx_cfg.wishlist_dir)
     buy_wishlist_path = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_buy_goat.dek"
     sell_wishlist_path = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_sell_goat.dek"
@@ -101,7 +99,10 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
         {"id": 101, "name": "Opt", "qty": 2, "purchase_price": 0.04, "buy_target_rule": 0.10, "order": "b2;0.05"},
 
         # Sell order - triggers sell alert - doesn't clear sell alert target (3 copies still held)
-        {"id": 102, "name": "Lightning Bolt", "qty": 4, "purchase_price": 0.05, "sell_target_rule": 0.08, "order": "s1;0.09"},
+        {
+            "id": 102, "name": "Lightning Bolt", "qty": 4,
+            "purchase_price": 0.05, "sell_target_rule": 0.08, "order": "s1;0.09"
+        },
 
         # Suggestion - ignored (no thresholds) - will be considered "suggested last time"
         {"id": 103, "name": "Reanimate", "qty": -1},
@@ -109,47 +110,44 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
         {"id": 104, "name": "Regrowth", "qty": 1, "purchase_price": 0.25, "buy_target_rule": 0.20},
 
     ]
-    entries, _ = create_entries_from_rows(db_conn, rows)
-    output_rows, suggested_last_time, alerts = process_entries(logger, wishlist_handler, entries)
+    with TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, fake_app) as logger:
+        entries, _ = create_entries_from_rows(db_conn, rows)
+        output_rows, suggested_last_time, alerts = process_entries(logger, wishlist_handler, entries)
 
-    # Output rows and suggestion tracking
-    assert len(output_rows) == 3
+        # Output rows and suggestion tracking
+        assert len(output_rows) == 3
 
-    # Opt buy row
-    assert output_rows[0]["qty"] == 4
-    assert output_rows[0]["buy_target_rule"] == ""
-    assert output_rows[0]["hit"] == ""
+        # Opt buy row
+        assert output_rows[0]["qty"] == 4
+        assert output_rows[0]["buy_target_rule"] == ""
+        assert output_rows[0]["hit"] == ""
 
-    # Bolt sell row
-    assert output_rows[1]["qty"] == 3
-    assert output_rows[1]["sell_target_rule"] == 0.08
-    assert output_rows[1]["hit"] == ""
+        # Bolt sell row
+        assert output_rows[1]["qty"] == 3
+        assert output_rows[1]["sell_target_rule"] == 0.08
+        assert output_rows[1]["hit"] == ""
 
-    # Reanimate suggestion row
-    assert suggested_last_time == [103]
+        # Reanimate suggestion row
+        assert suggested_last_time == [103]
 
-    # Regrowth row
-    assert output_rows[2]["qty"] == 1
-    assert output_rows[2]["hit"] == "Buy"
+        # Regrowth row
+        assert output_rows[2]["qty"] == 1
+        assert output_rows[2]["hit"] == "Buy"
 
-    # Alerts
-    assert list(alerts.keys()) == ["Buy"]
-    assert len(alerts["Buy"]) == 1
-    assert "Regrowth" in alerts["Buy"][0]
+        # Alerts
+        assert list(alerts.keys()) == ["Buy"]
+        assert len(alerts["Buy"]) == 1
+        assert "Regrowth" in alerts["Buy"][0]
 
-    # Logger
-    assert len(logger.transactions) == 2
+        # Logger
+        assert len(logger.transactions) == 2
 
-    # Wishlist Hadler
-    assert (101, 4) in wishlist_handler.wishlists[buy_wishlist_path]
-    assert (102, 1) in wishlist_handler.wishlists[sell_wishlist_path]
+        # Wishlist Hadler
+        assert (101, 4) in wishlist_handler.wishlists[buy_wishlist_path]
+        assert (102, 1) in wishlist_handler.wishlists[sell_wishlist_path]
 
-    # Commit transactions, relaunch logger, then make more transactions
-    logger.close()
+    # Relaunch logger, then make arbitrage and revision orders
     fake_app.books.by_path[xlsx_cfg.log_path] = logger.wb
-    logger = TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, fake_app)
-
-    # Arbitrage and Revision order types
     new_rows = [
         # Revise the buy order from above
         {"id": 101, "name": "Opt", "qty": 4, "purchase_price": 0.045, "order": "r1;0.04"},
@@ -157,36 +155,39 @@ def test_process_entries_and_orders(db_conn: sqlite3.Connection, xlsx_cfg: XlsxF
         # Arbitrage order
         {"id": 102, "name": "Lightning Bolt", "qty": 3, "purchase_price": 0.05, "order": "a1;0.04;0.09"},
     ]
-    new_entries, _ = create_entries_from_rows(db_conn, new_rows)
-    process_entries(logger, wishlist_handler, new_entries)
-    assert len(logger.revisions) == 1
-    assert len(logger.transactions) == 1
 
-    # Revise an order for a card that has no existing transactions - Throws error
-    invalid_revision_rows = [{"id": 103, "name": "Reanimate", "qty": 1, "purchase_price": 0.01, "order": "r2"}]
-    invalid_revision_entries, _ = create_entries_from_rows(db_conn, invalid_revision_rows)
-    with pytest.raises(ValueError, match="Unable to undo a past transaction"):
-        process_order(invalid_revision_entries[0], logger, wishlist_handler)
+    with TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, fake_app) as logger:
+        new_entries, _ = create_entries_from_rows(db_conn, new_rows)
+        process_entries(logger, wishlist_handler, new_entries)
+        assert len(logger.revisions) == 1
+        assert len(logger.transactions) == 1
 
-    # Invalid command - Throws error
-    invalid_command_rows = [{"id": 103, "name": "Reanimate", "qty": 1, "purchase_price": 0.01, "order": "z2"}]
-    invalid_command_entries, _ = create_entries_from_rows(db_conn, invalid_command_rows)
-    with pytest.raises(ValueError, match="Unknown action z"):
-        process_order(invalid_command_entries[0], logger, wishlist_handler)
+        # Revise an order for a card that has no existing transactions - Throws error
+        invalid_revision_rows = [{"id": 103, "name": "Reanimate", "qty": 1, "purchase_price": 0.01, "order": "r2"}]
+        invalid_revision_entries, _ = create_entries_from_rows(db_conn, invalid_revision_rows)
+        with pytest.raises(ValueError, match="Unable to undo a past transaction"):
+            process_order(invalid_revision_entries[0], logger, wishlist_handler)
 
-    logger.close()
+        # Invalid command - Throws error
+        invalid_command_rows = [{"id": 103, "name": "Reanimate", "qty": 1, "purchase_price": 0.01, "order": "z2"}]
+        invalid_command_entries, _ = create_entries_from_rows(db_conn, invalid_command_rows)
+        with pytest.raises(ValueError, match="Unknown action z"):
+            process_order(invalid_command_entries[0], logger, wishlist_handler)
 
 
-def test_write_back_card_rows(xlsx_cfg: XlsxFile) -> None:
+def test_write_back_card_rows(xlsx_cfg: XlsxFile, fake_app: Any) -> None:
     """Verify write_back_card_rows updates sheet, clears old data, and checks if the changes were made succesfully."""
     ws = FakeSheet()
     wb = FakeBook(xlsx_cfg.path)
+    sheet = TrackerWorkbook(xlsx_cfg, fake_app)
+    sheet.ws = ws # type: ignore[assignment]
+    sheet.wb = wb # type: ignore[assignment]
 
     ws.cells(xlsx_cfg.first_data_row + 1, 1).value = "should be cleared"
     new_rows = [{"id": 101, "name": "Opt", "qty": 4}]
 
     # Fake mtime changing, indicating successful write
-    write_back_card_rows(ws, wb, xlsx_cfg, new_rows)
+    sheet.write_back_card_rows(new_rows)
 
     assert str(CONFIG.today) in ws.cells(1, 2).value # "Last Updated" date cell
     assert ws.cells(xlsx_cfg.first_data_row, 1).value == 101
@@ -195,7 +196,7 @@ def test_write_back_card_rows(xlsx_cfg: XlsxFile) -> None:
     # Fake no mtime change indicating locked file (no data saved)
     wb.simulate_locked = True
     with pytest.raises(OSError, match="Unable to save the Excel file"):
-        write_back_card_rows(ws, wb, xlsx_cfg, new_rows)
+        sheet.write_back_card_rows(new_rows)
 
 
 def test_display_alerts(capsys: pytest.CaptureFixture[str]) -> None:
@@ -281,11 +282,13 @@ def test_alert_rule_persists_after_refresh(db_conn: sqlite3.Connection, xlsx_cfg
         get_conn.return_value.__enter__.return_value = db_conn
         prices.write_text('{"vendor1":{"101":{"buy":0.05,"sell":0.20}}}', encoding="utf-8")
         update_xlsx(xlsx_cfg)
+        ws = fake_app.books.by_path[xlsx_cfg.path].sheets[0]
         assert ws.cells(row, rule_col).value == rule
         assert ws.cells(row, hit_col).value == ""
 
         monkeypatch.setattr(CONFIG, "today", CONFIG.today + timedelta(days=1))
         prices.write_text('{"vendor1":{"101":{"buy":0.07,"sell":0.20}}}', encoding="utf-8")
         update_xlsx(xlsx_cfg)
+        ws = fake_app.books.by_path[xlsx_cfg.path].sheets[0]
         assert ws.cells(row, rule_col).value == rule
         assert ws.cells(row, hit_col).value == "Sell"

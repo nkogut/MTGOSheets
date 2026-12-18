@@ -1,5 +1,3 @@
-# type: ignore[arg-type]
-
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -9,7 +7,8 @@ import pytest
 
 from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.suggestions import get_suggested_cards
-from mtgo_sheets.tracker import parse_suggestion_opts_from_sheet, update_blacklist
+from mtgo_sheets.tracker import update_blacklist
+from mtgo_sheets.tracker_workbook import TrackerWorkbook
 from mtgo_sheets.updater import update_db_with_prices, update_defs_from_zip
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeSheet
@@ -212,19 +211,22 @@ def test_external_suggestions_source_bypasses_filters(seeded_db: sqlite3.Connect
     assert by_id[2923]["tag"] == "foil-var"
 
 
-def test_parse_and_initialize_sheet_for_opts(xlsx_cfg: XlsxFile) -> None:
+def test_parse_and_initialize_sheet_for_opts(xlsx_cfg: XlsxFile, fake_app: Any) -> None:
     """Verify suggestion options table and blacklist cells are initialized/parsed."""
     ws = FakeSheet()
+    sheet = TrackerWorkbook(xlsx_cfg, fake_app)
+    sheet.ws = ws # type: ignore[assignment]
+    sheet._init_headers() # type: ignore[reportPrivateUsage]
 
     # Initialize suggestion opts
-    initial_opts = parse_suggestion_opts_from_sheet(ws, xlsx_cfg)
+    initial_opts = sheet.parse_suggestion_opts_from_sheet()
     assert ws.cells(xlsx_cfg.suggestions_top_row - 1, xlsx_cfg.suggestions_left_col).value == "Suggestion Args"
     assert all(v is None for v in initial_opts.values())
 
     # Set opt values on the sheet and parse
     ws.cells(xlsx_cfg.suggestions_top_row, xlsx_cfg.suggestions_left_col + 1).value = True
     ws.cells(xlsx_cfg.suggestions_top_row + 3, xlsx_cfg.suggestions_left_col + 1).value = "0.005;0.020"
-    parsed_opts = parse_suggestion_opts_from_sheet(ws, xlsx_cfg)
+    parsed_opts = sheet.parse_suggestion_opts_from_sheet()
     assert parsed_opts["enabled"] is True
     assert parsed_opts["price"] == "0.005;0.020"
 
@@ -240,7 +242,7 @@ def test_parse_and_initialize_sheet_for_opts(xlsx_cfg: XlsxFile) -> None:
         {"id": 2010, "name": "2010_Mod", "add_to_blacklist": False},
         {"id": 2910, "name": "29xx_Dup", "add_to_blacklist": True},
     ]
-    blacklist, remaining = update_blacklist(ws, xlsx_cfg, card_rows)
+    blacklist, remaining = update_blacklist(sheet, card_rows)
 
     assert set(blacklist) == {"Grief", "Fury", "29xx_Dup", "Old Blacklisted Card"}
     assert [r["id"] for r in remaining] == [2010]

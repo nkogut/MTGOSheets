@@ -1,9 +1,7 @@
 import argparse
 import sqlite3
 from collections import defaultdict
-from contextvars import ContextVar
 from string import capwords
-from typing import Any
 
 import orjson as json
 import xlwings as xw
@@ -13,52 +11,11 @@ from mtgo_sheets.config import CONFIG, XlsxFile
 from mtgo_sheets.db import get_db_connection
 from mtgo_sheets.models import CardDef, CardRow, ExtPriceMap
 from mtgo_sheets.suggestions import get_suggested_cards
+from mtgo_sheets.tracker_workbook import TrackerWorkbook
 from mtgo_sheets.tx_logger import TransactionLogger
 from mtgo_sheets.watchlist_entries import WatchlistEntry
 from mtgo_sheets.wishlist import WishlistHandler
 
-# Context variable to hold the currently processing XlsxFile across function calls
-_CURRENT_XLSX: ContextVar[XlsxFile] = ContextVar("current_xlsx")
-
-def parse_cards_from_sheet(conn: sqlite3.Connection, ws: xw.Sheet, xlsx_cfg: XlsxFile) -> list[CardRow]:
-    """Parse card data from each row of the sheet and return a CardRow for each.
-
-    Try to determine ids for cards that don't have one listed.
-    """
-    last_row = ws.range((ws.cells.last_cell.row, xlsx_cfg.cols.index("id") + 1)).end("up").row
-    rows = ws.range(
-        (xlsx_cfg.first_data_row, 1),
-        (last_row, len(xlsx_cfg.cols)),
-    ).value
-
-    if last_row < xlsx_cfg.first_data_row:
-        return []
-
-    if last_row == xlsx_cfg.first_data_row:
-        # If there is only 1 row xlwings will return a 1D list. Force rows to always be 2D
-        rows = [rows]
-
-    parsed_vals: list[CardRow] = []
-
-    for row_vals in rows:
-        vals = {xlsx_cfg.cols[col]: row_vals[col] for col in range(len(xlsx_cfg.cols))}
-        if not vals["name"] and not vals["id"]:
-            # Not enough info to identify card
-            continue
-
-        # Resolve the id
-        if vals.get("id"):
-            vals["id"] = int(vals["id"])
-        else:
-            vals["id"] = util.name_to_id(
-                conn,
-                vals.get("name", ""),
-                vals.get("set", ""),
-                vals.get("foil") or False,
-            )
-        parsed_vals.append(vals)
-
-    return parsed_vals
 
 def create_entries_from_rows(
     conn: sqlite3.Connection,
@@ -140,62 +97,16 @@ def process_entries(
 
     return output_rows, suggested_last_time, alerts
 
-def parse_suggestion_opts_from_sheet(ws: xw.Sheet, xlsx_cfg: XlsxFile) -> dict[str, Any]:
-    """Initialize the suggestion options field if needed.
-
-    Return the selected suggestion options from the sheet.
-    """
-    keys = CONFIG.lists.suggestion_option_keys
-    num_keys = len(keys)
-    opts = dict.fromkeys(keys, None)
-    label_cell = ws.cells(xlsx_cfg.suggestions_top_row - 1, xlsx_cfg.suggestions_left_col)
-    if label_cell.value != "Suggestion Args":
-        # Create the suggestions box
-        label_cell.value = "Suggestion Args"
-        for i in range(num_keys):
-            ws.cells(xlsx_cfg.suggestions_top_row + i, xlsx_cfg.suggestions_left_col).value = keys[i]
-            ws.cells(xlsx_cfg.suggestions_top_row + i, xlsx_cfg.suggestions_left_col + 1).value = ""
-
-    # Read args
-    opt_range = ws.range(
-        (xlsx_cfg.suggestions_top_row , xlsx_cfg.suggestions_left_col),
-        (xlsx_cfg.suggestions_top_row + num_keys - 1, xlsx_cfg.suggestions_left_col + 1),
-    ).value
-
-    for name, val in opt_range:
-        if val:
-            opts[name] = val
-
-    return opts
-
-def parse_blacklist_from_sheet(ws: xw.Sheet, xlsx_cfg: XlsxFile) -> list[str]:
-    """Initialize the blacklist input field if needed.
-
-    Return the list of cards typed by the user in the blacklist entry cell
-    """
-    label_cell = ws.cells(xlsx_cfg.blacklist_row, xlsx_cfg.blacklist_col - 1)
-    blacklist_cell = ws.cells(xlsx_cfg.blacklist_row, xlsx_cfg.blacklist_col)
-    if not label_cell.value:
-        label_cell.value = "Blacklist (; sep)"
-
-    blacklist = blacklist_cell.value # User-typed cards
-    blacklist_cell.value = ""
-
-    if blacklist is None:
-        return []
-
-    return [card.strip() for card in blacklist.split(";")]
-
-def update_blacklist(ws: xw.Sheet, xlsx_cfg: XlsxFile, card_rows: list[CardRow]) -> tuple[list[str], list[CardRow]]:
+def update_blacklist(workbook: TrackerWorkbook, card_rows: list[CardRow]) -> tuple[list[str], list[CardRow]]:
     """Update the saved blacklist with any new cards from the sheet.
 
     Return all blacklisted card names and all card rows that are unaffected by the blacklist.
     """
-    path = xlsx_cfg.suggestion_card_blacklist
+    path = workbook.cfg.suggestion_card_blacklist
     if not path:
         return [], card_rows
     remaining_rows = []
-    blacklist = parse_blacklist_from_sheet(ws, xlsx_cfg)
+    blacklist = workbook.parse_blacklist_from_sheet()
     for row in card_rows:
         if row["add_to_blacklist"]:
             blacklist.append(row["name"])
@@ -234,36 +145,23 @@ def update_xlsx(xlsx_cfg: XlsxFile) -> None:
     """Update all data in the tracker spreadsheet using today's prices."""
     print(f"=== Updating {xlsx_cfg.path} ===")
 
-    updated_successfully = True
     excel_app = xw.App(visible=False)
     wishlist_handler = WishlistHandler(xlsx_cfg.wishlist_dir)
-
-    if not xlsx_cfg.path.exists():
-        temp_book = xw.Book()
-        temp_book.sheets[0].range((xlsx_cfg.first_data_row - 1, 1)).value = [xlsx_cfg.cols]
-        temp_book.save(xlsx_cfg.path)
-        temp_book.close()
-
-    util.assert_editable(xlsx_cfg.path)
-    wb = excel_app.books.open(xlsx_cfg.path)
-    ws = wb.sheets[0]
-
-    if CONFIG.paths.external_prices.exists():
-        ext_prices = json.loads(CONFIG.paths.external_prices.read_bytes())
-    else:
-        ext_prices = None
+    ext_path = CONFIG.paths.external_prices
+    ext_prices = json.loads(ext_path.read_bytes()) if ext_path.exists() else None
 
     try:
         with (
+            TrackerWorkbook(xlsx_cfg, excel_app) as sheet,
             TransactionLogger(xlsx_cfg.log_path, xlsx_cfg.log_cols, excel_app) as logger,
             get_db_connection() as conn,
         ):
-            card_rows = parse_cards_from_sheet(conn, ws, xlsx_cfg)
-            blacklist, remaining_rows = update_blacklist(ws, xlsx_cfg, card_rows)
+            card_rows = sheet.parse_cards_from_sheet(conn)
+            blacklist, remaining_rows = update_blacklist(sheet, card_rows)
             card_entries, failed_rows = create_entries_from_rows(conn, remaining_rows, ext_prices)
             output_rows, suggested_last_time, alerts = process_entries(logger, wishlist_handler, card_entries)
 
-            suggestion_opts = parse_suggestion_opts_from_sheet(ws, xlsx_cfg)
+            suggestion_opts = sheet.parse_suggestion_opts_from_sheet()
             if suggestion_opts.get("enabled"):
                 suggestion_opts["skip_names"] = {row["name"] for row in output_rows}.union(blacklist)
                 suggested_rows = get_suggested_cards(
@@ -278,24 +176,16 @@ def update_xlsx(xlsx_cfg: XlsxFile) -> None:
                 suggested_rows = []
             print(f"Found {len(suggested_rows)} cards to suggest")
 
-        if xlsx_cfg.sort_fn is not None:
-            output_rows = sorted(output_rows, key=xlsx_cfg.sort_fn)
-        all_card_rows = output_rows + suggested_rows + failed_rows
+            if xlsx_cfg.sort_fn is not None:
+                output_rows = sorted(output_rows, key=xlsx_cfg.sort_fn)
+            all_card_rows = output_rows + suggested_rows + failed_rows
 
-        write_back_card_rows(ws, wb, xlsx_cfg, all_card_rows)
-        display_alerts(alerts)
-
+            sheet.write_back_card_rows(all_card_rows)
+            display_alerts(alerts)
+            wishlist_handler.flush()
     except Exception as e:
         print(f"Error occurred while updating {xlsx_cfg.path}: {e}")
-        updated_successfully = False
     finally:
-        if updated_successfully:
-            wishlist_handler.flush()
-            ws.cells(1, 2).color = None
-        else:
-            ws.cells(1, 2).color = (255, 0, 0) # Red to indicate an update failure
-        wb.close()
-
         excel_app.quit()
 
 def process_order(
@@ -353,13 +243,13 @@ def display_alerts(alerts: dict[str, list[str]]) -> None:
         print("=" * 24)
 
 def print_file_names() -> None:
-    """Prints all available xlsx files in config.toml."""
+    """Print all available xlsx files in config.toml."""
     print("Available files:")
-    for key in CONFIG.xlsx.keys():
+    for key in CONFIG.xlsx:
         print(f"  - {key}")
 
-def print_file_params(file_name) -> None:
-    """Prints all settings in config.toml for a given file."""
+def print_file_params(file_name: str) -> None:
+    """Print all settings in config.toml for a given file."""
     if (file := CONFIG.xlsx.get(file_name)) is None:
         print(f"Error: '{file_name}' not found in config.toml.\n")
         print_file_names()
