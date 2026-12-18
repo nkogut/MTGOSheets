@@ -6,9 +6,9 @@ from string import capwords
 from mtgo_sheets.config import CONFIG
 from mtgo_sheets.models import CardDef, CardRow, ExtPriceMap, Transaction
 
+# Sentinels for external price sources
 INVALID_EXT_BUY_PRICE = 0
 INVALID_EXT_SELL_PRICE = 999
-DEFAULT_VENDOR = "goat"
 
 class WatchlistEntry:
     """Price history / tracking data (alerts, qty owned, etc) for one card / spreadsheet row."""
@@ -265,14 +265,14 @@ class WatchlistEntry:
             # Use the historical DB sell price if it beats the best external price
             sell_price = ext_prices[buy_from][id_str].get("sell", INVALID_EXT_SELL_PRICE)
             if sell_price >= INVALID_EXT_SELL_PRICE or (
-                DEFAULT_VENDOR not in active_vendors and self.price_hist[-1] < sell_price
+                CONFIG.default_vendor not in active_vendors and self.price_hist[-1] < sell_price
             ):
                 sell_price = self.price_hist[-1]
-                buy_from = DEFAULT_VENDOR
+                buy_from = CONFIG.default_vendor
 
         else:
-            buy_from = DEFAULT_VENDOR
-            sell_to = DEFAULT_VENDOR
+            buy_from = CONFIG.default_vendor
+            sell_to = CONFIG.default_vendor
             buy_price = 0
             sell_price = self.price_hist[-1]
 

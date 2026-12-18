@@ -5,6 +5,8 @@ skip_first_n_days = 14 # Ignore volatile launch-week prices
 # If true: uses debug sheet and logger configuration and disables standard auto-updating
 debug_mode = false
 
+default_vendor = "goat" # Vendor name to show up in the tracker sheet and match any external price source if provided
+
 [paths]
 set_legalities = "data/set_legalities.json" # automatically upkept by updater.py
 suggestion_card_blacklist = "data/suggestion_blacklist.json"
@@ -13,6 +15,7 @@ external_prices_hist = "data/external_prices_hist.json" # Optional
 db = "data/prices.db" # SQLite DB containing price histories and card metadata
 
 [lists]
+suggestion_keyword_blacklist = ["booster"]
 # Options to be included in the suggestion configuration panel on the sheet
 suggestion_option_keys = [
     "price_change", "dist_from_min", "lowest_max", "age", "price",
@@ -40,6 +43,10 @@ blacklist_col = 16
 # Location of suggestions configuration box
 suggestions_top_row = 3
 suggestions_left_col = 28
+
+# Location that the 'last updated' message and error status will be placed. WARNING: content in this cell will be overwritten on update
+status_row = 1
+status_col = 2
 
 # All column names that match up with the internal keys (see tracker.py) will be updated.
 # Any columns can be removed, and additinal columns may be added that are not automatically updated by these (e.g. "_spacer_1")

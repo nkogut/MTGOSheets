@@ -78,6 +78,7 @@ class ListsConfig(BaseModel):
 
     suggestion_option_keys: list[str] = Field(default_factory=list)
     suggestion_set_blacklist: list[str] = Field(default_factory=list)
+    suggestion_keyword_blacklist: list[str] = Field(default_factory=list)
     model_config = {"extra": "allow"}
 
 
@@ -97,6 +98,8 @@ class XlsxConfigDefaults(BaseModel):
     blacklist_col: int | None = None
     suggestions_top_row: int | None = None
     suggestions_left_col: int | None = None
+    status_row: int | None = None
+    status_col: int | None = None
 
     auto_update: bool | None = None
     ignore_for_ext_prices: bool | None = None
@@ -119,6 +122,8 @@ class XlsxFile(BaseModel):
     blacklist_col: int
     suggestions_top_row: int
     suggestions_left_col: int
+    status_row: int = 1
+    status_col: int = 2
 
     auto_update: bool
     ignore_for_ext_prices: bool
@@ -166,6 +171,7 @@ class AppConfig(BaseModel):
     debug_mode: bool = False
     start_date: datetime.date
     today: datetime.date = Field(default_factory=datetime.date.today)
+    default_vendor: str = "goat"
 
     paths: PathsConfig
     lists: ListsConfig

@@ -5,6 +5,13 @@ import xlwings as xw
 
 from mtgo_sheets.config import CONFIG, XlsxFile
 
+DEK_XML_HEADER = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<Deck xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
+    '  <NetDeckID>0</NetDeckID>\n'
+    '  <PreconstructedDeckID>0</PreconstructedDeckID>\n'
+)
 
 class WishlistHandler:
     """Track wishlist additions throughout card entry processing.
@@ -49,13 +56,7 @@ class WishlistHandler:
         for path, entries in self.wishlists.items():
             if not path.exists():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                contents = (
-                    '<?xml version="1.0" encoding="utf-8"?>\n'
-                    '<Deck xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
-                    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
-                    '  <NetDeckID>0</NetDeckID>\n'
-                    '  <PreconstructedDeckID>0</PreconstructedDeckID>\n'
-                )
+                contents = DEK_XML_HEADER
             else:
                 contents = path.read_text(encoding="utf-8").replace("</Deck>", "")
 

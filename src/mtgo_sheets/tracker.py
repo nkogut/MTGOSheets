@@ -131,7 +131,7 @@ def write_back_card_rows(ws: xw.Sheet, wb: xw.Book, xlsx_cfg: XlsxFile, output_r
 
     output = [[row.get(col, "") for col in xlsx_cfg.cols] for row in output_rows]
     ws.range((xlsx_cfg.first_data_row, 1)).value = output
-    ws.cells(1, 2).value = f"Last updated: {CONFIG.today}"
+    ws.cells(xlsx_cfg.status_row, xlsx_cfg.status_col).value = f"Last updated: {CONFIG.today}"
 
     # Verify that the file actually saved (i.e. no other process locked the spreadsheet)
     old_mod_time = xlsx_cfg.path.stat().st_mtime

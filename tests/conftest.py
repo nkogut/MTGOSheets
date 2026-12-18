@@ -8,13 +8,14 @@ from typing import Any
 
 import pytest
 
+# Override config.toml with the main test configuration
+os.environ["MTGO_SHEETS_CONFIG"] = str(Path(__file__).with_name("mock0.toml"))
+
 from mtgo_sheets import config, db
 from mtgo_sheets.models import CardDef
 from tests.helpers import make_card_def
 from tests.xlsx_fakes import FakeApp, FakeBook
 
-# Override config.toml with the main test configuration
-os.environ["MTGO_SHEETS_CONFIG"] = str(Path(__file__).with_name("mock0.toml"))
 
 @pytest.fixture
 def fake_app(monkeypatch: pytest.MonkeyPatch) -> Any:

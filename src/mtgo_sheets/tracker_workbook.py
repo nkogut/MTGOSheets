@@ -6,12 +6,9 @@ import xlwings as xw
 
 from mtgo_sheets import util
 from mtgo_sheets.config import CONFIG, XlsxFile
+from mtgo_sheets.constants import BLACKLIST_LABEL, ERROR_COLOR, SUGGESTION_ARGS_LABEL
 from mtgo_sheets.models import CardRow
 
-STATUS_CELL = (1, 2) # Holds 'last modified' date and error status (color)
-ERROR_COLOR = (255, 0, 0) # Red to be placed on the status cell to indicate a failed update
-SUGGESTION_ARGS_LABEL = "Suggestion Args"
-BLACKLIST_LABEL = "Blacklist (ab;cd)"
 
 class TrackerWorkbook:
     """Manage spreadsheet I/O and lifecycle for one Excel file."""
@@ -45,7 +42,7 @@ class TrackerWorkbook:
         """Close the workbook. Mark the 'last modified' cell in the top row red if a previous writeback failed."""
         # Set status red to indicate an update failure if one occurred
         if self.ws is not None:
-            self.ws.cells(*STATUS_CELL).color = None if exc_type is None else ERROR_COLOR
+            self.ws.cells(self.cfg.status_row, self.cfg.status_col).color = None if exc_type is None else ERROR_COLOR
 
         if self.wb is not None:
             if exc_type is None:
@@ -151,7 +148,7 @@ class TrackerWorkbook:
 
         output = [[row.get(col, "") for col in self.cfg.cols] for row in output_rows]
         self.ws.range((self.cfg.first_data_row, 1)).value = output
-        self.ws.cells(*STATUS_CELL).value = f"Last updated: {CONFIG.today}"
+        self.ws.cells(self.cfg.status_row, self.cfg.status_col).value = f"Last updated: {CONFIG.today}"
 
         # Verify that the file actually saved (i.e. no other process locked the spreadsheet)
         old_mod_time = self.cfg.path.stat().st_mtime

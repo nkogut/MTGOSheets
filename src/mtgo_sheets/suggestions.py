@@ -87,7 +87,6 @@ def _build_suggestions_query(
     query_params = []
     conditions = []
     skip_names = skip_names or set()
-    skip_keywords = {"booster"}
     need_legalities = modern_only or not allow_standard
 
     if ext_suggestion_ids is not None:
@@ -106,8 +105,8 @@ def _build_suggestions_query(
         query_params.extend(name.lower() for name in skip_names)
 
     # Skip keyword within names
-    conditions.extend("LOWER(name) NOT LIKE ?" for _ in skip_keywords)
-    query_params.extend(f"%{keyword.lower()}%" for keyword in skip_keywords)
+    conditions.extend("LOWER(name) NOT LIKE ?" for _ in CONFIG.lists.suggestion_keyword_blacklist)
+    query_params.extend(f"%{keyword.lower()}%" for keyword in CONFIG.lists.suggestion_keyword_blacklist)
     blacklisted_sets: list[str] = CONFIG.lists.suggestion_set_blacklist.copy()
 
     if need_legalities:

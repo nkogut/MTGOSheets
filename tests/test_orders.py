@@ -13,7 +13,7 @@ from statistics import stdev
 import pytest
 
 from mtgo_sheets.config import CONFIG
-from mtgo_sheets.watchlist_entries import DEFAULT_VENDOR, WatchlistEntry
+from mtgo_sheets.watchlist_entries import WatchlistEntry
 from mtgo_sheets.models import CardDef, Transaction
 from mtgo_sheets.tracker import parse_order
 
@@ -60,7 +60,7 @@ def test_fallback_to_non_external_vendors(sample_card_def: CardDef) -> None:
     assert entry.sell_to == "None"
     assert entry.buy_price == 0.0
 
-    assert entry.buy_from == DEFAULT_VENDOR
+    assert entry.buy_from == CONFIG.default_vendor
     assert entry.sell_price == 0.005
 
 

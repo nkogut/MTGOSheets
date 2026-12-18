@@ -12,15 +12,28 @@ import orjson as json
 import requests
 
 from mtgo_sheets.config import CONFIG, XlsxFile
+from mtgo_sheets.constants import RETRO_FRAMES, TREATMENTS
 from mtgo_sheets.db import get_db_connection
 from mtgo_sheets.models import CardDef
 from mtgo_sheets.util import clean_collector_no
 from mtgo_sheets.wishlist import dump_ids
 
+GOAT_PRICES_URL = "https://www.goatbots.com/download/prices"
+GOAT_DEFS_URL = f"{GOAT_PRICES_URL}/card-definitions.zip"
+GOAT_PRICE_TODAY_URL = f"{GOAT_PRICES_URL}/price-history.zip"
+SCRYFALL_BULK_URL = "https://api.scryfall.com/bulk-data"
+SCRYFALL_SETS_URL = "https://api.scryfall.com/sets"
+STANDARD_LEGALITY_URL = "https://whatsinstandard.com/api/v6/standard.json"
+
 SCRYFALL_HEADERS = {
     "User-Agent": "MTGSetLegalityApp/1.0",
     "Accept": "*/*",
 }
+
+# Set-filtering
+MODERN_ALLOWED_SET_TYPES = ("core", "expansion", "draft_innovation")
+MODERN_SET_NAME_BLACKLIST = ("commander",)
+UNKNOWN_COLLECTOR_SORT_KEY = 9_999_999
 
 def extract_variant_data(card: dict[str, Any] | None, is_foil: bool) -> dict[str, str]:
     """Parse a Scryfall card entry to determine printing details."""
@@ -31,9 +44,6 @@ def extract_variant_data(card: dict[str, Any] | None, is_foil: bool) -> dict[str
             "frame": "regular",
             "finish": "normal",
         }
-
-    TREATMENTS = ("showcase", "extendedart", "bundle")
-    RETRO_FRAMES = {"1993", "1997"}
 
     effects = set(card.get("frame_effects") or []) | set(card.get("promo_types") or [])
     finishes = set(card.get("finishes") or [])
@@ -55,16 +65,15 @@ def extract_variant_data(card: dict[str, Any] | None, is_foil: bool) -> dict[str
 
 
 def collector_sort_key(card_def: CardDef) -> int:
-    """Gets the integer value of a collector number to enable sorting them"""
+    """Get the integer value of a collector number. Used as a sorting key."""
     raw = card_def.variant_data.get("collector_num", "")
     digits = "".join(filter(str.isdigit, str(raw)))
-    return int(digits) if digits else 9999999
+    return int(digits) if digits else UNKNOWN_COLLECTOR_SORT_KEY
 
 def fetch_defs_data(conn: sqlite3.Connection) -> list[CardDef]:
     """Download and parse card definitions. Return a CardDef for every new ID available."""
-
     # Get limited info for each card in goatbots' dataset
-    re_defs = requests.get("https://www.goatbots.com/download/prices/card-definitions.zip")
+    re_defs = requests.get(GOAT_DEFS_URL)
     re_defs.raise_for_status()
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -83,9 +92,12 @@ def fetch_defs_data(conn: sqlite3.Connection) -> list[CardDef]:
 
     # Get frame/printing/treatment details from Scryfall for the new defs
     # Get the most recent download from the catalogue
-    re_catalogue = requests.get("https://api.scryfall.com/bulk-data", headers=SCRYFALL_HEADERS)
+    re_catalogue = requests.get(SCRYFALL_BULK_URL, headers=SCRYFALL_HEADERS)
     re_catalogue.raise_for_status()
-    default_cards_url = next(d["jsonl_download_uri"] for d in re_catalogue.json()["data"] if d["type"] == "default_cards")
+    default_cards_url = next(
+        d["jsonl_download_uri"]
+        for d in re_catalogue.json()["data"] if d["type"] == "default_cards"
+    )
     re_printings = requests.get(default_cards_url, stream=True)
     re_printings.raise_for_status()
 
@@ -190,30 +202,25 @@ def update_legal_sets() -> None:
 
 def get_modern_sets() -> list[str]:
     """Return all modern legal set codes."""
-
-    modern_legality_req = "https://api.scryfall.com/sets"
+    modern_legality_req = SCRYFALL_SETS_URL
     res = requests.get(modern_legality_req, headers=SCRYFALL_HEADERS)
     res.raise_for_status()
     modern_data = res.json()["data"]
 
-    allowed_set_types = ["core", "expansion", "draft_innovation"]
-    name_blacklist = ["commander"]
-
     sets = [
         s for s in modern_data if "mtgo_code" in s and
-        s["set_type"] in allowed_set_types
+        s["set_type"] in MODERN_ALLOWED_SET_TYPES
     ]
     release_8ed = next(s["released_at"] for s in sets if s["mtgo_code"] == "8ed")
     return [
         s["mtgo_code"] for s in sets
         if s["released_at"] >= release_8ed and
-        all(name not in s["name"].lower() for name in name_blacklist)
+        all(name not in s["name"].lower() for name in MODERN_SET_NAME_BLACKLIST)
     ]
 
 def get_standard_sets() -> list[str]:
     """Return all standard legal set codes."""
-    standard_legality_req = "https://whatsinstandard.com/api/v6/standard.json"
-    res = requests.get(standard_legality_req)
+    res = requests.get(STANDARD_LEGALITY_URL)
     res.raise_for_status()
 
     standard_data = res.json()["sets"]
@@ -227,11 +234,11 @@ def get_standard_sets() -> list[str]:
 def get_price_history_url(year: int | None) -> str:
     """Return the year-long goatbots price history zip url for the year (if provided) or the url for just today."""
     if year is None:
-        return "https://www.goatbots.com/download/prices/price-history.zip"
+        return GOAT_PRICE_TODAY_URL
     if year < CONFIG.start_date.year:
         raise ValueError(f"Year must be >= {CONFIG.start_date.year}")
 
-    return f"https://www.goatbots.com/download/prices/price-history-{year}.zip"
+    return f"{GOAT_PRICES_URL}/price-history-{year}.zip"
 
 def fetch_missing_price_history(year: int | None) -> None:
     """Update price lists for all dates since the last update."""

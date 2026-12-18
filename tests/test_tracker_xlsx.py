@@ -189,7 +189,7 @@ def test_write_back_card_rows(xlsx_cfg: XlsxFile, fake_app: Any) -> None:
     # Fake mtime changing, indicating successful write
     sheet.write_back_card_rows(new_rows)
 
-    assert str(CONFIG.today) in ws.cells(1, 2).value # "Last Updated" date cell
+    assert str(CONFIG.today) in ws.cells(xlsx_cfg.status_row, xlsx_cfg.status_col).value
     assert ws.cells(xlsx_cfg.first_data_row, 1).value == 101
     assert ws.cells(xlsx_cfg.first_data_row + 1, 1).value is None # old data cleared
 
@@ -254,7 +254,7 @@ def test_update_xlsx(
     assert ws.cells(first_row + 1, 5).value == 4 # Opt's quantity increased after the buy order
 
     # Verify the tracker sheet, log sheet, and wishlist dumps are all updated and saved
-    assert ws.cells(1, 2).value == f"Last updated: {CONFIG.today}"
+    assert ws.cells(xlsx_cfg.status_row, xlsx_cfg.status_col).value == f"Last updated: {CONFIG.today}"
     assert xlsx_cfg.log_path.exists()
 
     buy_wishlist = xlsx_cfg.wishlist_dir / f"wishlist_{CONFIG.today}_buy_goat.dek"
