@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import datetime
-from decimal import Decimal
 import numbers
 import operator
 import os
-from pathlib import Path
-from typing import Any, Callable
 import tomllib
+from collections.abc import Callable
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
 from mtgo_sheets.models import CardRow
 
 ROOT = Path(__file__).resolve().parents[2]
-TOML_PATH = ROOT / "config.toml"
+CFG_FILE_NAME = os.environ.get("MTGO_SHEETS_CONFIG") or "config.toml"
+TOML_PATH = (ROOT / CFG_FILE_NAME).resolve()
 
 OPERATOR_MAP = {
     "==": operator.eq,
@@ -36,6 +38,14 @@ class SortClause(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def parse_shortcut(cls, data: str | list | tuple | dict[str, Any]) -> dict[str, Any]:
+        """Normalize shorthand sort/filter configs into a dict for validation.
+
+        Accepts:
+        - a column name string
+        - (col, desc)
+        - (col, op, val)
+        - pre-formed dict
+        """
         if not data:
             raise ValueError("No options supplied for the sort clause")
 
@@ -68,7 +78,12 @@ class PathsConfig(BaseModel):
     @classmethod
     def resolve_absolute_paths(cls, data: dict[str, Any]) -> dict[str, Path]:
         """Anchor all input strings into absolute path objects."""
-        return {key: (ROOT / Path(val)).resolve() if not Path(val).is_absolute() else Path(val) for key, val in data.items()}
+        return {
+            key: Path(val)
+            if Path(val).is_absolute()
+            else (ROOT / Path(val)).resolve()
+            for key, val in data.items()
+        }
 
 
 class ListsConfig(BaseModel):
@@ -76,6 +91,7 @@ class ListsConfig(BaseModel):
 
     suggestion_option_keys: list[str] = Field(default_factory=list)
     suggestion_set_blacklist: list[str] = Field(default_factory=list)
+    suggestion_keyword_blacklist: list[str] = Field(default_factory=list)
     model_config = {"extra": "allow"}
 
 
@@ -95,6 +111,8 @@ class XlsxConfigDefaults(BaseModel):
     blacklist_col: int | None = None
     suggestions_top_row: int | None = None
     suggestions_left_col: int | None = None
+    status_row: int | None = None
+    status_col: int | None = None
 
     auto_update: bool | None = None
     ignore_for_ext_prices: bool | None = None
@@ -117,6 +135,8 @@ class XlsxFile(BaseModel):
     blacklist_col: int
     suggestions_top_row: int
     suggestions_left_col: int
+    status_row: int = 1
+    status_col: int = 2
 
     auto_update: bool
     ignore_for_ext_prices: bool
@@ -146,6 +166,7 @@ class XlsxFile(BaseModel):
 
     @model_validator(mode="after")
     def resolve_all_paths(self) -> XlsxFile:
+        """Resolve configured path fields to absolute paths. Relative paths are anchored to ROOT."""
         path_fields = ["path", "log_path", "wishlist_dir", "external_suggestions_path", "suggestion_card_blacklist"]
         for field in path_fields:
             current_path: Path | None = getattr(self, field, None)
@@ -164,6 +185,7 @@ class AppConfig(BaseModel):
     debug_mode: bool = False
     start_date: datetime.date
     today: datetime.date = Field(default_factory=datetime.date.today)
+    default_vendor: str = "goat"
 
     paths: PathsConfig
     lists: ListsConfig
@@ -176,6 +198,7 @@ class AppConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def build_xlsx_cfgs(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Instantiate XlsxFile configs from raw data and compile their sort functions. Apply configured defaults."""
         raw_data = data.copy()
 
         defaults_raw = raw_data.get("xlsx_defaults", {}).copy()
@@ -207,6 +230,10 @@ def compile_sort_fn(
     sort_spec: list[SortClause],
     valid_cols: list[str],
 ) -> Callable[[CardRow], tuple]:
+    """Compile sort clauses into a key function for CardRow dicts (tracker spreadsheet rows).
+
+    Supports boolean filter clauses and asc/desc ordering for numbers, bools, dates, and strings.
+    """
     def sort_fn(row: CardRow) -> tuple:
         result = []
         for clause in sort_spec:
@@ -239,9 +266,8 @@ def compile_sort_fn(
     return sort_fn
 
 def load_config(path: Path | None = None) -> AppConfig:
+    """Load and validate all configuration options from a TOML file."""
     target = path or TOML_PATH
-    if not target.exists():
-        target = ROOT / "tests/mock0.toml"
     toml_data = tomllib.loads(target.read_text(encoding="utf-8"))
     return AppConfig(**toml_data)
 

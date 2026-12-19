@@ -1,45 +1,30 @@
 """
-Unit tests covering the following functionality in tracker.py
+Unit tests covering the following functionality in entries.py
 - Vendor/price selection and processing for new entries
 - Alert triggering
-- Order processing (generated transactions and updates to the entry)
-    - Note: transaction storage is not yet tested
+- Order processing (generated transactions and updates to the entry) - includes parse_order from tracker.py
 
 Usage: pytest tests/test_orders.py
 """
 
 
-from pathlib import Path
 from statistics import stdev
 
-import orjson as json
 import pytest
 
 from mtgo_sheets.config import CONFIG
 from mtgo_sheets.models import CardDef, Transaction
-from mtgo_sheets.tracker import (
-    DEFAULT_VENDOR,
-    WatchlistEntry,
-    parse_order,
-    process_arb_order,
-    process_revise_order,
-)
+from mtgo_sheets.tracker import parse_order
+from mtgo_sheets.watchlist_entries import WatchlistEntry
 
 
-def test_vendor_price_and_stats_selection(
-    sample_card_def: CardDef,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_vendor_price_and_stats_selection(sample_card_def: CardDef) -> None:
     """Verify optimal vendors and prices are selected, and correct price stats are computed."""
-    ext_file = tmp_path / "ext_prices.json"
     ext_data = {
         "goat": {"123": {"buy": 0.004, "sell": 0.008}},
         "ext_vendor_1": {"123": {"buy": 0.006, "sell": 0.010}},
         "ext_vendor_2": {"123": {"buy": 0.002, "sell": 0.005}},
     }
-    ext_file.write_bytes(json.dumps(ext_data))
-    monkeypatch.setattr(CONFIG.paths, "external_prices", ext_file)
 
     # Leading 0s should not be included in statistics
     prices = [0.0, 0.002, 0.002, 0.003, 0.003, 0.004, 0.004, 0.005, 0.006, 0.006, 0.007]
@@ -75,7 +60,7 @@ def test_fallback_to_non_external_vendors(sample_card_def: CardDef) -> None:
     assert entry.sell_to == "None"
     assert entry.buy_price == 0.0
 
-    assert entry.buy_from == DEFAULT_VENDOR
+    assert entry.buy_from == CONFIG.default_vendor
     assert entry.sell_price == 0.005
 
 
@@ -179,7 +164,9 @@ def test_alert_triggers(sample_card_def: CardDef) -> None:
 # Test orders
 
 def test_buy_order(sample_card_def: CardDef) -> None:
-    """Test the generated tx and all side effects of a buy order (cost basis and threshold updated if appropriate)."""
+    """Test the generated tx and all side effects of a buy order.
+
+    Cost basis and threshold are updated when appropriate."""
     entry = WatchlistEntry(
         vals={"id": 123, "qty": -1, "purchase_price": 0.002, "buy_target_rule": 0.004},
         card_def=sample_card_def,
@@ -209,7 +196,9 @@ def test_buy_order(sample_card_def: CardDef) -> None:
 
 
 def test_sell_order(sample_card_def: CardDef) -> None:
-    """Test the generated tx and all side effects of a sell order (cost basis and threshold updated if appropriate)."""
+    """Test the generated tx and all side effects of a sell order
+
+    Cost basis and threshold are updated when appropriate."""
     entry = WatchlistEntry(
         vals={"id": 123, "qty": 4, "purchase_price": 0.003, "sell_target_rule": 0.008},
         card_def=sample_card_def,
@@ -253,32 +242,33 @@ def test_arb_order(sample_card_def: CardDef) -> None:
         ext_prices={"goat": {"123": {"buy": 0.009, "sell": 0.004}}},
     )
 
-    # Profit is calculated based on the difference of both given prices, regardless of order
+    # Arb profit is calculated based on the difference of both given prices, regardless of order
     cmd1 = "a2;0.005;0.002"
     _, qty, prices = parse_order(cmd1)
-    explicit_tx = process_arb_order(entry, qty=qty, prices=prices)
+    explicit_tx = entry.arbitrage(qty=qty, prices=prices)
     assert explicit_tx.action == "arb"
     assert explicit_tx.price_each == 0.002
-    assert explicit_tx.net_each == 0.003
+    assert explicit_tx.net_each == pytest.approx(0.003)
 
-    # Profit is calculated based on the difference of both given prices, regardless of order
     cmd2 = "a2;0.002;0.005"
     _, qty, prices = parse_order(cmd2)
-    explicit_tx = process_arb_order(entry, qty=qty, prices=prices)
+    explicit_tx = entry.arbitrage(qty=qty, prices=prices)
     assert explicit_tx.action == "arb"
     assert explicit_tx.price_each == 0.002
-    assert explicit_tx.net_each == 0.003
+    assert explicit_tx.net_each == pytest.approx(0.003)
 
     # Profit is calculated using today's prices ($0.009 - $0.004)
     cmd3 = "a3"
     _, qty, prices = parse_order(cmd3)
-    default_tx = process_arb_order(entry, qty=qty, prices=prices)
+    default_tx = entry.arbitrage(qty=qty, prices=prices)
     assert default_tx.price_each == 0.004
     assert default_tx.net_each == pytest.approx(0.005)
 
 
 def test_revise_buy_order(sample_card_def: CardDef) -> None:
-    """Test the generated tx and all side effects of revising a buy order (cost basis and threshold updated if appropriate)."""
+    """Test the generated tx and all side effects of revising a buy order.
+
+    Cost basis and threshold are updated when appropriate."""
     entry = WatchlistEntry(
         vals={"id": 123, "qty": 2, "purchase_price": 0.003},
         card_def=sample_card_def,
@@ -291,7 +281,7 @@ def test_revise_buy_order(sample_card_def: CardDef) -> None:
     # Reduced qty, same price: holdings and cost basis update, buy_target stays None
     cmd1 = "r1;0.006"
     _, qty, prices = parse_order(cmd1)
-    rev_partial = process_revise_order(entry, qty=qty, prices=prices, old=old_buy)
+    rev_partial = entry.revise(qty=qty, prices=prices, old=old_buy)
     assert rev_partial.action == "revise"
     assert rev_partial.old_action == "buy"
     assert entry.qty == 3
@@ -309,14 +299,16 @@ def test_revise_buy_order(sample_card_def: CardDef) -> None:
     # Same qty, new price: update cost basis, restore buy_target to the previous price paid
     cmd2 = "r2;0.005"
     _, qty, prices = parse_order(cmd2)
-    process_revise_order(entry_full, qty=qty, prices=prices, old=old_buy_full)
+    entry_full.revise(qty=qty, prices=prices, old=old_buy_full)
     assert entry_full.qty == 4
     assert entry_full.purchase_price == pytest.approx(0.004)
     assert entry_full.buy_target == 0.007
 
 
 def test_revise_sell_order(sample_card_def: CardDef) -> None:
-    """Test the generated tx and all side effects of revising a sell order (cost basis and threshold updated if appropriate)."""
+    """Test the generated tx and all side effects of revising a sell order.
+
+    Cost basis and threshold are updated when appropriate."""
     entry = WatchlistEntry(
         vals={"id": 123, "qty": 4, "purchase_price": 0.003, "sell_target_rule": 0.008},
         card_def=sample_card_def,
@@ -329,7 +321,7 @@ def test_revise_sell_order(sample_card_def: CardDef) -> None:
     # Changed qty, changed price: restore sell_target to the previous sell price and update cost basis
     cmd1 = "r1;0.007"
     _, qty, prices = parse_order(cmd1)
-    rev_sell = process_revise_order(entry, qty=qty, prices=prices, old=old_sell)
+    rev_sell = entry.revise(qty=qty, prices=prices, old=old_sell)
     assert rev_sell.action == "revise"
     assert rev_sell.old_action == "sell"
     assert entry.qty == 3
@@ -347,7 +339,7 @@ def test_revise_arb_order(sample_card_def: CardDef) -> None:
     )
     old_arb = Transaction(
         action="arb",
-        id_=123,
+        id=123,
         name="Lightning Bolt",
         price_each=0.002,
         net_each=0.003,
@@ -359,7 +351,7 @@ def test_revise_arb_order(sample_card_def: CardDef) -> None:
     # Different qty and prices: update calculated prices
     cmd1 = "r1;0.003;0.007"
     _, qty, prices = parse_order(cmd1)
-    rev_explicit = process_revise_order(entry, qty=qty, prices=prices, old=old_arb)
+    rev_explicit = entry.revise(qty=qty, prices=prices, old=old_arb)
     assert rev_explicit.action == "revise"
     assert rev_explicit.price_each == 0.003
     assert rev_explicit.net_each == pytest.approx(0.004)

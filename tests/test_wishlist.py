@@ -1,20 +1,21 @@
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import pytest
 
 from mtgo_sheets.config import CONFIG, XlsxFile
-from mtgo_sheets.tracker import WishlistHandler, dump_ids
+from mtgo_sheets.wishlist import WishlistHandler, dump_ids
 
 
 def test_wishlist_add_and_flush_valid_xml(tmp_path: Path) -> None:
     """Verify WishlistHandler generates correct XML and writes back and clears state on flush."""
-    handler = WishlistHandler()
-    wishlist_dir = tmp_path / "wishlists"
 
-    handler.add_to_wishlist(wishlist_dir, id_=123, action="buy", vendor="goat", qty=4)
-    handler.add_to_wishlist(wishlist_dir, id_=456, action="dump", vendor=None, qty=1)
+    wishlist_dir = tmp_path / "wishlists"
+    handler = WishlistHandler(base_dir=wishlist_dir)
+
+    handler.add_to_wishlist(id_=123, action="buy", vendor="goat", qty=4)
+    handler.add_to_wishlist(id_=456, action="dump", vendor=None, qty=1)
 
     modified = handler.flush()
     assert len(modified) == 2
@@ -32,8 +33,8 @@ def test_wishlist_add_and_flush_valid_xml(tmp_path: Path) -> None:
 
 def test_wishlist_appends_existing_file(tmp_path: Path) -> None:
     """Verify the wishlist file is extended (not overwritten) if it exists."""
-    handler = WishlistHandler()
     target_path = tmp_path / "existing_wishlist.dek"
+    handler = WishlistHandler()
 
     handler.add_to_wishlist_path(id_=123, qty=2, path=target_path)
     handler.flush()

@@ -1,4 +1,5 @@
 from typing import Any
+
 from mtgo_sheets.models import CardDef
 
 
@@ -15,7 +16,7 @@ def make_card_def(
     if variant_data is None:
         variant_data = {"collector_num": "1", "treatment": "normal", "frame": "regular", "finish": "normal"}
     return CardDef(
-        id_=id_,
+        id=id_,
         name=name,
         set_code=set_code,
         foil=foil,

@@ -2,9 +2,10 @@
 name = "MTGO_Sheets"
 version = "1.1.0"
 requires-python = ">=3.13"
+readme = "README.md"
+license = "MIT"
 
 dependencies = [
-    "numpy>=2.4.6",
     "orjson>=3.11.9",
     "pydantic>=2.13.4",
     "requests>=2.34.2",
@@ -16,12 +17,15 @@ dev = [
     "coverage>=7.17.0",
     "pyright>=1.1.411",
     "pytest>=9.0.0",
-    "ruff>=0.15.20",
+    "pytest-env>=1.11.0",
+    "ruff>=0.15.20"
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+required_plugins = ["pytest-env"]
+env = ["MTGO_SHEETS_CONFIG=tests/mock0.toml"]
 
 [tool.ruff]
 line-length = 120
@@ -48,30 +52,38 @@ select = [
     "RET",  # return statements
 ]
 
-ignore = ["D100", "D104", "D107", "E731", "PLR2004", "UP015"]
+ignore = [
+    "D100",    # missing docstring in public module
+    "D104",    # missing docstring in public package (__init__.py)
+    "D105",    # missing docstring in magic method
+    "D107",    # missing docstring in __init__
+    "D203",    # conflicts with D211 (prefer no blank line before class docstring)
+    "D213",    # conflicts with D212 (prefer summary on first line)
+    "E731",    # allow lambda assignments instead of requiring def
+    "PLR2004", # allow magic values in comparisons
+    "UP015",   # allow explicit open() mode args (e.g., "r")
+]
 
 dummy-variable-rgx = "^(_|_.*)$" # Recognize dummy vars like "_"
+
+[tool.ruff.lint.pylint]
+max-args = 7
+max-positional-args = 7
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "ANN", "ARG"]
 
 [tool.ruff.format]
 quote-style = "double"
 skip-magic-trailing-comma = true
 
 [tool.pyright]
+include = ["src/mtgo_sheets", "tests"]
 typeCheckingMode = "standard"
-reportMissingImports = true
-enableReachabilityAnalysis = true
-reportUnusedVariable = true
-reportDuplicateImport = true
-reportConstantRedefinition = true
-reportUnnecessaryIsInstance = true
-reportUnnecessaryCast = true
-reportUnnecessaryComparison = true
-reportUnnecessaryContains = true
-reportUnusedExpression = true
-reportUnnecessaryTypeIgnoreComment = true
-reportMatchNotExhaustive = true
-reportUnreachable = true
 reportImplicitOverride = true
 reportPrivateUsage = true
 reportCallInDefaultInitializer = true
 reportPropertyTypeMismatch = true
+executionEnvironments = [
+    { root = "tests", "extraPaths" = ["."], reportPrivateUsage = false },
+]

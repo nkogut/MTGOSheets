@@ -11,7 +11,7 @@ type ExtPriceMap = dict[str, dict[str, dict[str, float]]] # {id_str: {vendor: {"
 class CardDef(BaseModel):
     """Metadata for a particular card printing."""
 
-    id_: int
+    id: int
     name: str
     set_code: str
     foil: bool
@@ -30,7 +30,7 @@ class Transaction(BaseModel):
     """Representation of one order entered on the sheet. Used to update TransactionLogger state."""
 
     action: str
-    id_: int
+    id: int
     name: str
     price_each: float
     qty: int

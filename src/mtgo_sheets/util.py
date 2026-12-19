@@ -1,12 +1,8 @@
-import orjson as json
-import re
 import sqlite3
-from functools import lru_cache
 from pathlib import Path
 
 import orjson as json
 
-from mtgo_sheets.models import CardDef
 
 def name_to_id(conn: sqlite3.Connection, name: str, set_: str | None, foil: bool = False) -> int | None:
     """Return an id associated with the name.
@@ -27,43 +23,6 @@ def name_to_id(conn: sqlite3.Connection, name: str, set_: str | None, foil: bool
     query += " ORDER BY base_printing DESC, id ASC LIMIT 1"
     row = conn.execute(query, params).fetchone()
     return row[0] if row else None
-
-def get_def(conn: sqlite3.Connection, id_: int) -> CardDef:
-    """Find and return the definition for the id's printing."""
-    row = conn.execute(
-        "SELECT id, name, set_, foil, base_printing, variant_data, rarity FROM defs WHERE id = ?",
-        (id_,)
-    ).fetchone()
-
-    if row is None:
-        raise ValueError(f"No def found for id {id_}")
-
-    id_, name, set_code, foil, base_printing, variant_data_json, rarity = row
-
-    return CardDef(
-        id_=id_,
-        name=name,
-        set_code=set_code,
-        foil=bool(foil),
-        base_printing=bool(base_printing),
-        variant_data=json.loads(variant_data_json),
-        rarity=rarity
-    )
-
-def get_price_list(conn: sqlite3.Connection, id_: int) -> list[float]:
-    """Return the price list associated with the id."""
-    prices = conn.execute(
-        """
-        SELECT price_list
-        FROM prices
-        WHERE id = ?
-        """,
-        (id_,),
-    ).fetchone()
-    if prices is None:
-        raise ValueError(f"Failed to find price list for {id_}")
-
-    return json.loads(prices[0])
 
 def get_price_lists(conn: sqlite3.Connection, ids: list[int] | None = None) -> dict[int, list[float]]:
     """Return a map of each id to its price list. Default to all ids if none are specified."""
@@ -101,7 +60,4 @@ def assert_editable(path: Path) -> None:
 
 def clean_collector_no(collector_no: str) -> str:
     """Strip extraneous chars from collector_no. Result looks like 123a or 23."""
-    collector_no = collector_no.split("/")[0]
-    collector_no = collector_no.replace("*", "")
-    collector_no = collector_no.strip().lstrip("0")
-    return collector_no
+    return collector_no.partition("/")[0].replace("*", "").strip().lstrip("0")

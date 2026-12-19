@@ -13,6 +13,7 @@ db = "test.db"
 [lists]
 suggestion_option_keys = ["enabled", "modern_only", "allow_standard", "price", "age", "lowest_max", "dist_from_min", "price_change"]
 suggestion_set_blacklist = ["prm"]
+suggestion_keyword_blacklist = ["booster"]
 
 [xlsx_defaults]
 log_path = "log.xlsx"
@@ -25,6 +26,8 @@ blacklist_row = 1
 blacklist_col = 5
 suggestions_top_row = 2
 suggestions_left_col = 8
+status_row = 1
+status_col = 2
 auto_update = true
 ignore_for_ext_prices = false
 
