@@ -1,6 +1,6 @@
 # type: ignore[arg-type]
 
-import datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -46,8 +46,12 @@ def test_logger_initializes_fresh_workbook_and_appends_transactions(
     assert log_path.exists()
     assert logger.stored_transactions == []
 
-    buy_tx = Transaction(action="buy", id=123, name="Lightning Bolt", price_each=0.003, qty=4, vendor="goat", holdings=4)
-    sell_tx = Transaction(action="sell", id=123, name="Lightning Bolt", price_each=0.007, net_each=0.004, qty=2, vendor="goat", holdings=2)
+    buy_tx = Transaction(
+        action="buy", id=123, name="Lightning Bolt", price_each=0.003, qty=4, vendor="goat", holdings=4
+    )
+    sell_tx = Transaction(
+        action="sell", id=123, name="Lightning Bolt", price_each=0.007, net_each=0.004, qty=2, vendor="goat", holdings=2
+    )
     logger.add_transaction(buy_tx)
     logger.add_transaction(sell_tx)
     logger.close()
@@ -68,9 +72,9 @@ def test_logger_loads_existing_workbook_and_finds_last_transaction(tmp_path: Pat
     ws = wb.sheets[0]
     ws.range((1, 1)).value = LOG_COLS
     ws.range((2, 1)).value = [
-        [datetime.date(2026, 1, 20), "buy", 123, "Lightning Bolt", 0.002, 0.004, None, None, 2, "goat", 2, "old_123"],
-        [datetime.date(2026, 1, 21), "buy", 456, "Brainstorm", 0.010, 0.010, None, None, 1, "goat", 1, "456"],
-        [datetime.date(2026, 1, 22), "sell", 123, "Lightning Bolt", 0.005, 0.005, 0.003, 0.003, 1, "goat", 1, "new_123"],
+        [date(2026, 1, 20), "buy", 123, "Lightning Bolt", 0.002, 0.004, None, None, 2, "goat", 2, "old_123"],
+        [date(2026, 1, 21), "buy", 456, "Brainstorm", 0.010, 0.010, None, None, 1, "goat", 1, "456"],
+        [date(2026, 1, 22), "sell", 123, "Lightning Bolt", 0.005, 0.005, 0.003, 0.003, 1, "goat", 1, "new_123"],
     ]
 
     logger = TransactionLogger(log_path, LOG_COLS, fake_app)
@@ -99,9 +103,9 @@ def test_logger_revises_existing_transaction(tmp_path: Path, fake_app: FakeApp) 
     ws = wb.sheets[0]
     ws.range((1, 1)).value = LOG_COLS
     ws.range((2, 1)).value = [
-        [datetime.date(2026, 10, 20), "sell", 123, "Lightning Bolt", 0.008, 0.016, 0.005, 0.010, 2, "goat", 0, "older bolt tx"],
-        [datetime.date(2026, 10, 22), "buy", 123, "Lightning Bolt", 0.004, 0.016, None, None, 4, "goat", 4, "old note"],
-        [datetime.date(2026, 10, 23), "buy", 456, "Brainstorm", 0.010, 0.020, None, None, 2, "goat", 2, "other card"],
+        [date(2026, 10, 20), "sell", 123, "Lightning Bolt", 0.008, 0.016, 0.005, 0.010, 2, "goat", 0, "older bolt tx"],
+        [date(2026, 10, 22), "buy", 123, "Lightning Bolt", 0.004, 0.016, None, None, 4, "goat", 4, "old note"],
+        [date(2026, 10, 23), "buy", 456, "Brainstorm", 0.010, 0.020, None, None, 2, "goat", 2, "other card"],
     ]
 
     logger = TransactionLogger(log_path, LOG_COLS, fake_app)

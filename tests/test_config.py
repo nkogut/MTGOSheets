@@ -1,11 +1,11 @@
-import datetime
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from mtgo_sheets.config import compile_sort_fn, load_config, PathsConfig, ROOT, SortClause
+from mtgo_sheets.config import ROOT, PathsConfig, SortClause, compile_sort_fn, load_config
 
 
 def test_load_config_toml() -> None:
@@ -13,7 +13,7 @@ def test_load_config_toml() -> None:
     cfg = load_config(Path(__file__).with_name("mock0.toml"))
 
     assert cfg.debug_mode is True
-    assert cfg.start_date == datetime.date(2025, 1, 10)
+    assert cfg.start_date == date(2025, 1, 10)
     assert cfg.min_arb_thresh == 0.03
     assert cfg.skip_first_n_days == 0
 
@@ -67,7 +67,7 @@ def test_relative_and_absolute_config_paths(tmp_path: Path) -> None:
     )
     assert paths.set_legalities == (ROOT / "rel_sets.json").resolve()
     assert paths.db == abs_db
-    assert getattr(paths, "custom_extra") == (ROOT / "extra_file.txt").resolve()
+    assert (paths.model_extra or {})["custom_extra"] == (ROOT / "extra_file.txt").resolve()
 
 
 def test_sort_clause_parsing() -> None:
@@ -103,8 +103,8 @@ def test_compile_sort_fn_all_types_and_directions() -> None:
     valid_cols = ["qty", "foil", "price", "name", "last_purchase_date"]
     sort_fn = compile_sort_fn(clauses, valid_cols)
 
-    row_a = {"qty": 2, "foil": True, "price": Decimal("1.50"), "name": "Abc", "last_purchase_date": datetime.date(2026, 1, 2)}
-    row_b = {"qty": 2, "foil": False, "price": Decimal("2.00"), "name": "Zyx", "last_purchase_date": datetime.date(2026, 1, 1)}
+    row_a = {"qty": 2, "foil": True, "price": Decimal("1.50"), "name": "Abc", "last_purchase_date": date(2026, 1, 2)}
+    row_b = {"qty": 2, "foil": False, "price": Decimal("2.00"), "name": "Zyx", "last_purchase_date": date(2026, 1, 1)}
 
     sorted_rows = sorted([row_b, row_a], key=sort_fn)
     assert sorted_rows[0] == row_a

@@ -13,9 +13,9 @@ from statistics import stdev
 import pytest
 
 from mtgo_sheets.config import CONFIG
-from mtgo_sheets.watchlist_entries import WatchlistEntry
 from mtgo_sheets.models import CardDef, Transaction
 from mtgo_sheets.tracker import parse_order
+from mtgo_sheets.watchlist_entries import WatchlistEntry
 
 
 def test_vendor_price_and_stats_selection(sample_card_def: CardDef) -> None:

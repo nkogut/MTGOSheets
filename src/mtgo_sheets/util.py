@@ -1,12 +1,8 @@
-import orjson as json
-import re
 import sqlite3
-from functools import lru_cache
 from pathlib import Path
 
 import orjson as json
 
-from mtgo_sheets.models import CardDef
 
 def name_to_id(conn: sqlite3.Connection, name: str, set_: str | None, foil: bool = False) -> int | None:
     """Return an id associated with the name.
@@ -64,7 +60,4 @@ def assert_editable(path: Path) -> None:
 
 def clean_collector_no(collector_no: str) -> str:
     """Strip extraneous chars from collector_no. Result looks like 123a or 23."""
-    collector_no = collector_no.split("/")[0]
-    collector_no = collector_no.replace("*", "")
-    collector_no = collector_no.strip().lstrip("0")
-    return collector_no
+    return collector_no.partition("/")[0].replace("*", "").strip().lstrip("0")

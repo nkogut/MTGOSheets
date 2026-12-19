@@ -216,7 +216,7 @@ def test_parse_and_initialize_sheet_for_opts(xlsx_cfg: XlsxFile, fake_app: Any) 
     ws = FakeSheet()
     sheet = TrackerWorkbook(xlsx_cfg, fake_app)
     sheet.ws = ws # type: ignore[assignment]
-    sheet._init_headers() # type: ignore[reportPrivateUsage]
+    sheet._init_headers()
 
     # Initialize suggestion opts
     initial_opts = sheet.parse_suggestion_opts_from_sheet()

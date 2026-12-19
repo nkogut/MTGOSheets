@@ -127,18 +127,7 @@ def fetch_defs_data(conn: sqlite3.Connection) -> list[CardDef]:
         # Scryfall does not have mtgo_foil_id for all new cards.
         # Try to infer id based on the non-foil version if needed
         if not card and is_foil:
-            name = attrs["name"].lower().strip()
-            set_ = attrs["cardset"].lower().strip()
-            collector_no = clean_collector_no(attrs["version"] or "")
-            matches = scryfall_by_name_set.get((name, set_), [])
-
-            if collector_no:
-                for match in matches:
-                    if clean_collector_no(str(match.get("collector_number", ""))) == collector_no:
-                        card = match
-                        break
-            if not card and matches:
-                card = matches[0]
+            card = find_foil_without_scryfall_id(attrs, scryfall_by_name_set)
 
         variant_data = extract_variant_data(card, is_foil=is_foil)
         if not variant_data["collector_num"]:
@@ -365,6 +354,23 @@ def update_external(id_sources: list[XlsxFile]) -> None:
 
     except Exception as e:
         print(f"\n\nWARNING: Failed to update external prices.\nExternal prices may be stale.\n{e}\n\n")
+
+def find_foil_without_scryfall_id(
+    attrs: dict,
+    scryfall_by_name_set: dict[tuple[str, str], list[dict]],
+) -> dict | None:
+    """Match a foil card with a missing mtgo_foil_id using its collector number. Fall back to name/set match."""
+    key = (attrs["name"].lower().strip(), attrs["cardset"].lower().strip())
+    matches = scryfall_by_name_set.get(key, [])
+    collector_no = clean_collector_no(attrs["version"] or "")
+
+    if collector_no:
+        for match in matches:
+            if clean_collector_no(str(match.get("collector_number", ""))) == collector_no:
+                return match
+
+    return matches[0] if matches else None
+
 
 if __name__ == "__main__":
     update_prices()

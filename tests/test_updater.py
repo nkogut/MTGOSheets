@@ -1,25 +1,24 @@
 import datetime
 import gzip
-import orjson as json
-import pytest
 import sqlite3
-
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
 
+import orjson as json
+import pytest
 
 from mtgo_sheets.config import CONFIG
 from mtgo_sheets.updater import (
     collector_sort_key,
     extract_variant_data,
     fetch_defs_data,
+    get_price_history_url,
     update_db_with_prices,
     update_defs_from_zip,
     update_legal_sets,
     update_prices,
-    get_price_history_url,
 )
 from mtgo_sheets.util import clean_collector_no
 
